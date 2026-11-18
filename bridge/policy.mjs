@@ -126,7 +126,19 @@ const VETO_EXEMPT = new Set([
   'openrouter__send-feedback',
 ])
 
-export function decideTool(name, allowWrites = false) {
+/** jarvis_memory tools that only read. */
+export const MEMORY_READS = new Set([
+  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups',
+])
+
+/** jarvis_memory tools that write the project's own data, and nothing else. */
+export const MEMORY_PROJECT_WRITES = new Set([
+  'log_progress', 'save_lead', 'build_demo', 'mark_do_not_contact',
+  'draft_message', 'open_draft', 'confirm_sent', 'discard_draft',
+  'record_reply', 'set_status', 'flag_for_owner', 'resolve_flag',
+])
+
+export function decideTool(name, allowWrites = false, { projectWrites = true } = {}) {
   if (READ_ONLY_BUILTINS.has(name)) return true
   if (WRITE_BUILTINS.has(name)) return allowWrites
 
@@ -152,6 +164,20 @@ export function decideTool(name, allowWrites = false) {
     // and the real gate is the browser's own camera permission plus an
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
+
+    // The Lead Agents tools (memory.mjs), decided tool by tool. Reads always
+    // run. The project writes touch only this project's own database, work log
+    // and demos folder — nothing is sent, published or deleted by any of them,
+    // and every rule that matters (honesty, do-not-contact, daily limit) is
+    // enforced inside the tool — so they run in read-only mode unless
+    // JARVIS_PROJECT_WRITES=0 turns them off. Anything not named here falls
+    // to allowWrites, so a tool added later is withheld until it is listed.
+    if (server === 'jarvis_memory') {
+      const tool = mcpToolOf(name)
+      if (MEMORY_READS.has(tool)) return true
+      if (MEMORY_PROJECT_WRITES.has(tool)) return projectWrites || allowWrites
+      return allowWrites
+    }
 
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
@@ -179,8 +205,11 @@ export function decideTool(name, allowWrites = false) {
  * Grep and Glob are named because native builds otherwise search with Bash,
  * which is exactly what read-only mode withholds.
  */
-export function builtinTools(allowWrites = false) {
+export function builtinTools(allowWrites = false, { subagents = false } = {}) {
   const reads = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
+  // The Agent tool is how JARVIS hands work to the project's own subagents
+  // (.claude/agents). Offered only when there are some to hand work to.
+  if (subagents) reads.push('Agent')
   return allowWrites ? [...reads, 'Bash', 'Write', 'Edit', 'NotebookEdit'] : reads
 }
 
@@ -291,8 +320,32 @@ export function pathProblem(target, { cwd, roots }) {
  * spoken, so it is a plain sentence with no paths or commands to read out
  * beyond the one the model already chose.
  */
-export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
-  if (!decideTool(name, allowWrites)) {
+/** Tools that change a file at the path they are given. */
+const WRITING_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * Inside the project folder, file tools may write only to the folders meant
+ * for output. Without this, an agent with write access could rewrite
+ * bridge/policy.mjs, CLAUDE.md or its own agent file — its own safety rules —
+ * and the change would take effect on the next start.
+ */
+export function projectWriteProblem(target, { cwd, project }) {
+  if (!project?.dir || typeof target !== 'string' || !target) return null
+  const expanded = target.startsWith('~') ? homedir() + target.slice(1) : target
+  const real = resolveReal(resolvePath(cwd, expanded))
+  let dir
+  try {
+    dir = realpathSync(project.dir)
+  } catch {
+    dir = resolvePath(project.dir)
+  }
+  if (!real || !inside(dir, real)) return null
+  const allowed = (project.writable ?? []).some((sub) => inside(resolvePath(dir, sub), real))
+  return allowed ? null : `${target} is part of JARVIS's own code or rules and cannot be changed by an agent`
+}
+
+export function checkToolUse(name, input, { allowWrites = false, projectWrites = true, cwd, roots, project }) {
+  if (!decideTool(name, allowWrites, { projectWrites })) {
     return {
       allow: false,
       reason:
@@ -302,7 +355,9 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
     }
   }
   for (const field of PATH_FIELDS[name] ?? []) {
-    const problem = pathProblem(input?.[field], { cwd, roots })
+    const problem =
+      pathProblem(input?.[field], { cwd, roots }) ??
+      (WRITING_TOOLS.has(name) ? projectWriteProblem(input?.[field], { cwd, project }) : null)
     if (problem) return { allow: false, reason: `Blocked: ${problem}.` }
   }
   if (name === 'WebFetch') {

@@ -9,6 +9,13 @@
       "runtimeArgs": ["start"],
       "port": 5180,
       "autoPort": false
+    },
+    {
+      "//": "Serves the generated demo websites in demos/ for review before anything is published.",
+      "name": "demos",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "demos", "--port", "5190", "--strictPort"],
+      "port": 5190
     }
   ]
 }

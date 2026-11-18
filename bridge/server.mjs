@@ -21,6 +21,8 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
+import { memoryServer } from './memory.mjs'
+import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -270,7 +272,14 @@ const ACCOUNT_CONNECTORS = process.env.JARVIS_ACCOUNT_CONNECTORS === '1'
  * The tool policy lives in policy.mjs so it can be tested on its own. Bound to
  * this process's write setting once, so everything below reads as before.
  */
-const decideTool = (name) => decidePolicy(name, ALLOW_WRITES)
+/**
+ * The Lead Agents data tools (save a lead, build a demo, draft a message…)
+ * write only the project's own database and demos folder, so they run in
+ * read-only mode. JARVIS_PROJECT_WRITES=0 withholds them too.
+ */
+const PROJECT_WRITES = process.env.JARVIS_PROJECT_WRITES !== '0'
+
+const decideTool = (name) => decidePolicy(name, ALLOW_WRITES, { projectWrites: PROJECT_WRITES })
 
 /**
  * The agent's working directory, and the only folder its file tools may use
@@ -287,12 +296,28 @@ const WORKSPACE = resolvePath(
 )
 mkdirSync(WORKSPACE, { recursive: true })
 
+/**
+ * The Lead Agents project: its rules (CLAUDE.md), its subagents
+ * (.claude/agents) and its memory (progress.md, data/leads.db). Read once at
+ * boot; restart the bridge after editing them. See project.mjs for why these
+ * are loaded by hand rather than through settingSources.
+ */
+const PROJECT_DIR = projectDir()
+const PROJECT_RULES = loadProjectRules(PROJECT_DIR)
+const { agents: PROJECT_AGENTS, skipped: SKIPPED_AGENTS } = loadAgents(PROJECT_DIR)
+const HAS_AGENTS = Object.keys(PROJECT_AGENTS).length > 0
+
 const TOOL_ROOTS = fileRoots({
   workspace: WORKSPACE,
-  extra: (process.env.JARVIS_FILE_ROOTS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
+  extra: [
+    // The project folder, so the agents can read the SRS, client profiles and
+    // demos. Credential files inside it stay refused by pathProblem.
+    PROJECT_DIR,
+    ...(process.env.JARVIS_FILE_ROOTS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ],
 })
 
 /**
@@ -303,8 +328,12 @@ const TOOL_ROOTS = fileRoots({
 const enforcePolicy = async (input) => {
   const verdict = checkToolUse(input.tool_name, input.tool_input, {
     allowWrites: ALLOW_WRITES,
+    projectWrites: PROJECT_WRITES,
     cwd: WORKSPACE,
     roots: TOOL_ROOTS,
+    // Inside the project, file tools may write only where output belongs:
+    // never the bridge, CLAUDE.md or the agent files (policy.mjs).
+    project: { dir: PROJECT_DIR, writable: ['demos', 'clients', 'notes'] },
   })
   let reason = verdict.allow ? null : verdict.reason
   if (!reason && input.tool_name === 'WebFetch') {
@@ -481,6 +510,41 @@ const PROMPT_TOOLS = `Using tools:
 - If a tool fails or isn't connected, one plain sentence saying so.
 - If you don't know, say you don't know.`
 
+const PROMPT_MEMORY = `
+
+Memory of the work:
+- The \`jarvis_memory\` tools hold the work log and the leads database. They are
+  the only memory that survives a restart; this conversation does not.
+- When the owner says "continue", asks where things stand, or starts new work,
+  read the work log first with \`read_progress\`, then carry on from its "Next"
+  items.
+- When a piece of work finishes, or the owner says they are stopping, record it
+  with \`log_progress\`: done, in progress, next. Record failures and unfinished
+  work as plainly as successes.
+- \`check_pipeline\` counts leads by status and the follow-ups due.
+
+Sending to clients — the owner sends, never you:
+- A message to a client is always a draft first (\`draft_message\`). Before
+  anything else happens, show the owner the message in the client's language and
+  its English translation on a blade, read the English aloud, and ask.
+- Only after the owner says yes to that exact draft, call \`open_draft\` and open the
+  link it gives with \`chrome_navigate\`. That types the message into WhatsApp; the
+  owner reads it there and presses Send themselves.
+- Call \`confirm_sent\` only when the owner says it went.
+- Anything flagged for the owner (\`list_flags\`) is theirs to decide. Never answer a
+  price question or promise anything beyond a static website yourself.`
+
+const PROMPT_AGENTS = HAS_AGENTS
+  ? `
+
+Your agents:
+- Specialist agents do the project's work, each with one job. Hand a request to
+  the matching agent with the Agent tool rather than doing that job yourself.
+- Available: ${Object.entries(PROJECT_AGENTS)
+      .map(([name, a]) => `${name} (${a.description})`)
+      .join('; ')}.`
+  : ''
+
 const SYSTEM_PROMPT = [
   PROMPT_CORE,
   PROMPT_BLADES,
@@ -488,6 +552,9 @@ const SYSTEM_PROMPT = [
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
   PROMPT_TOOLS,
+  PROMPT_MEMORY,
+  PROMPT_AGENTS,
+  projectPrompt(PROJECT_RULES),
 ].join('')
 
 /**
@@ -1100,6 +1167,11 @@ console.log(
 // at the tool boundary from one that is broken, and this is the one place the
 // difference can be stated before anybody asks a question that depends on it.
 if (DISABLED.size) console.log(`[jarvis] disabled: ${[...DISABLED].join(', ')}`)
+console.log(
+  `[jarvis] project ${PROJECT_DIR} · rules ${PROJECT_RULES ? 'loaded from CLAUDE.md' : 'none (no CLAUDE.md)'}` +
+    ` · agents: ${HAS_AGENTS ? Object.keys(PROJECT_AGENTS).join(', ') : 'none'}`,
+)
+for (const skipped of SKIPPED_AGENTS) console.warn(`[jarvis] agent file skipped: ${skipped}`)
 if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   console.log(
     ok
@@ -1318,7 +1390,12 @@ wss.on('connection', (socket) => {
           : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        // The work log and leads database (memory.mjs). Always on: without it
+        // JARVIS forgets everything when the socket closes.
+        jarvis_memory: memoryServer(PROJECT_DIR),
       },
+      // The project's subagents from .claude/agents (project.mjs).
+      ...(HAS_AGENTS ? { agents: PROJECT_AGENTS } : {}),
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
@@ -1331,7 +1408,7 @@ wss.on('connection', (socket) => {
       cwd: WORKSPACE,
       // Only the built-ins JARVIS uses. Everything else is not merely denied
       // but absent from the model's context. See builtinTools in policy.mjs.
-      tools: builtinTools(ALLOW_WRITES),
+      tools: builtinTools(ALLOW_WRITES, { subagents: HAS_AGENTS }),
       hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
       // No filesystem settings at all. Left to its default the SDK loads
       // ~/.claude/settings.json and settings.local.json exactly as the CLI

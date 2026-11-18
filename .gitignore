@@ -25,3 +25,9 @@ dist-ssr
 
 # Copied out of node_modules by scripts/start.mjs — 34MB of build output.
 public/mediapipe/
+
+# Lead Agents: client and lead data stays on this laptop (SRS NFR-4).
+data/
+clients/
+demos/
+progress.md
