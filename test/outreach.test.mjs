@@ -173,3 +173,14 @@ test('a discarded draft cannot be opened', () => {
   assert.equal(listDrafts(db).length, 0)
   assert.equal(listDrafts(db, { status: 'discarded' }).length, 1)
 })
+
+test('the formal Arabic plural counts as a way to say no', async () => {
+  const { checkDraft } = await import('../bridge/outreach.mjs')
+  const body = (end) =>
+    'السلام عليكم ورحمة الله، لاحظنا أن كثيرًا من تقييمات المقهى تسأل عن القائمة، فأعددنا لكم موقعًا تجريبيًا ' +
+    `فيه القائمة وساعات العمل والخريطة. تفضلوا بالاطلاع عليه. ${end}`
+  for (const end of ['وإن لم يكن يهمكم، يكفي أن تردوا بكلمة لا.', 'إن لم يهمكم الأمر ردّوا بكلمة "لا".', 'يكفي الرد بكلمة لا.']) {
+    assert.equal(checkDraft({ text: body(end), english_text: 'x', kind: 'first', language: 'ar' }).problem, null, end)
+  }
+  assert.notEqual(checkDraft({ text: body('شكرًا لكم.'), english_text: 'x', kind: 'first', language: 'ar' }).problem, null)
+})

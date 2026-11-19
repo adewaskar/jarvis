@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { stamp } from './clock.mjs'
 import { leadDetails, whatsappProblem } from './leads.mjs'
 import { downloadPhotos } from './photos.mjs'
+import { isolate, localCategory, localCity, localFeature, localHours } from './localize.mjs'
 
 /**
  * Demo websites, generated from a lead's saved details (SRS 4.3).
@@ -289,6 +290,7 @@ h2{font-size:clamp(28px,4.4vw,44px);line-height:1.1;letter-spacing:-.02em;margin
 .cta h2{margin-bottom:8px}.cta p{margin:0 0 24px;opacity:.85}
 .soon{max-width:60ch}
 footer{padding:28px 20px;color:var(--muted);font-size:14px;text-align:center}
+body{padding-bottom:80px}
 .float{position:fixed;bottom:18px;${end}:18px;background:#1f9d55;color:#fff;border-radius:999px;padding:14px 18px;font-weight:700;text-decoration:none;box-shadow:0 6px 20px rgba(0,0,0,.2);z-index:9}
 @media (max-width:760px){
 .bar{gap:6px}nav{margin:0;width:100%;overflow-x:auto;flex-wrap:nowrap}
@@ -329,8 +331,14 @@ export function renderDemo(lead, { photoFiles = [] } = {}) {
   const mapsQuery = encodeURIComponent([name, lead.address, lead.city].filter(Boolean).join(', '))
   const directions = lead.maps_url || `https://www.google.com/maps/search/?api=1&query=${mapsQuery}`
   const rating = Number(lead.rating) > 0 ? t.rating(Number(lead.rating).toFixed(1), Number(lead.review_count) || 0) : null
-  const hours = weeklyHours(lead.hours)
-  const subline = t.aboutLine(lead.category, lead.city)
+  // Maps often gives hours, amenities, category and city in English; the
+  // known ones are shown in the client's language (localize.mjs).
+  const hours = localHours(weeklyHours(lead.hours), language)
+  const city = localCity(lead.city, language)
+  // In Arabic, a Latin-script name is isolated so the sentence around it
+  // keeps its punctuation in place.
+  const inText = language === 'ar' ? isolate(name) : name
+  const subline = t.aboutLine(localCategory(lead.category, language), city)
 
   const pages = [
     ['index.html', t.home],
@@ -359,7 +367,7 @@ ${subline ? `<p>${esc(subline)}</p>` : ''}
   const factItems = [
     rating ? [t.ratingLabel, `★ ${rating}`] : null,
     hours ? [t.hours, hours] : null,
-    lead.city ? [t.address, lead.city] : null,
+    city ? [t.address, city] : null,
   ].filter(Boolean)
   const facts = factItems.length
     ? `<div class="facts"><div class="wrap">${factItems
@@ -388,7 +396,7 @@ ${subline ? `<p>${esc(subline)}</p>` : ''}
 
   const features = details.features.length
     ? `<section class="block"><div class="wrap"><h2>${esc(t.features)}</h2><ul class="features">${details.features
-        .map((f) => `<li>${esc(f)}</li>`)
+        .map((f) => `<li>${esc(localFeature(f, language))}</li>`)
         .join('')}</ul></div></section>`
     : ''
 
@@ -404,7 +412,7 @@ ${subline ? `<p>${esc(subline)}</p>` : ''}
  src="https://www.google.com/maps?q=${mapsQuery}&amp;output=embed"></iframe></div></div></section>`
 
   const cta = waLink
-    ? `<section class="cta"><div class="wrap"><h2>${esc(t.cta(name))}</h2><p>${esc(t.ctaLine)}</p><div class="actions">${orderButton}</div></div></section>`
+    ? `<section class="cta"><div class="wrap"><h2>${esc(t.cta(inText))}</h2><p>${esc(t.ctaLine)}</p><div class="actions">${orderButton}</div></div></section>`
     : ''
 
   const shell = (file, title, body) => `<!doctype html>
@@ -419,7 +427,7 @@ ${FONTS}
 <style>${css(colors, t.dir)}</style>
 </head>
 <body${photos[0] ? '' : ' class="plain"'}>
-<div class="demo" role="note">${esc(t.demo(name))}</div>
+<div class="demo" role="note">${esc(t.demo(inText))}</div>
 <header><div class="bar">
 <a class="logo" href="index.html"><span class="mark" aria-hidden="true">${esc(initials(name))}</span>${esc(name)}</a>
 <nav aria-label="${esc(name)}">${pages

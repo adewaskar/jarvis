@@ -111,6 +111,55 @@ export function watchUi(fn: (op: string, args: any) => void) {
  *                   everything said so far is gone as far as JARVIS knows.
  *   'reconnected' — we're back, on a fresh session with no memory of the above.
  */
+// ---- The owner's approval screen ------------------------------------------
+
+export type ApprovalDraft = {
+  id: number
+  leadId: number
+  name: string
+  kind: 'first' | 'reply' | 'follow_up'
+  status: 'pending' | 'opened'
+  language: string | null
+  text: string
+  english: string
+}
+export type ApprovalPublish =
+  | { id: number; name: string; ready: true; site: string; command: string; preview: string }
+  | { id: number; name: string; ready: false; reason: string }
+export type ApprovalFlag = { id: number; leadId: number; name: string; kind: string; request: string }
+export type ApprovalsState = {
+  drafts: ApprovalDraft[]
+  publish: ApprovalPublish[]
+  flags: ApprovalFlag[]
+  firstLeftToday: number
+}
+export type ApprovalsReply = {
+  state: ApprovalsState | null
+  result: { ok: boolean; url?: string; reason?: string } | null
+}
+
+const approvalWaiters = new Map<string, (reply: ApprovalsReply) => void>()
+
+/**
+ * Ask the bridge for what is waiting for the owner, or press one of the
+ * screen's buttons on a draft ('open' | 'sent' | 'discard').
+ */
+export async function approvals(action?: { op: 'open' | 'sent' | 'discard'; id: number }): Promise<ApprovalsReply> {
+  const ws = await connect()
+  const rid = `a${Date.now()}${Math.random().toString(36).slice(2, 8)}`
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      approvalWaiters.delete(rid)
+      reject(new Error('The bridge did not answer.'))
+    }, 10_000)
+    approvalWaiters.set(rid, (reply) => {
+      clearTimeout(timer)
+      resolve(reply)
+    })
+    ws.send(JSON.stringify(action ? { type: 'approval', rid, ...action } : { type: 'approvals', rid }))
+  })
+}
+
 export type ConnectionState = 'open' | 'lost' | 'reconnected'
 let onConnection: ((state: ConnectionState) => void) | null = null
 export function watchConnection(fn: (state: ConnectionState) => void) {
@@ -205,6 +254,13 @@ function dispatch(ws: WebSocket) {
         })
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
+      }
+    } else if (msg.type === 'approvals') {
+      const rid = (msg as { rid?: string }).rid
+      const done = rid ? approvalWaiters.get(rid) : undefined
+      if (rid && done) {
+        approvalWaiters.delete(rid)
+        done(msg as unknown as ApprovalsReply)
       }
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an

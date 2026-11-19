@@ -21,7 +21,8 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
-import { memoryServer } from './memory.mjs'
+import { memoryServer, sharedDatabase } from './memory.mjs'
+import { approvalAction, approvalsState } from './approvals.mjs'
 import { demoServerFor } from './demos-http.mjs'
 import { actSitesFrom } from './browser-scope.mjs'
 import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
@@ -1708,6 +1709,22 @@ wss.on('connection', (socket) => {
         waiting.delete(msg.id)
         clearTimeout(slot.timer)
         slot.resolve(msg)
+      }
+    }
+
+    // The owner's approval screen. These come only from a button the owner
+    // pressed in the face (this socket accepts only JARVIS's own pages), never
+    // from the agent, and none of them sends anything: "open" returns the
+    // WhatsApp link for the owner to press Send in.
+    if (msg.type === 'approvals' || msg.type === 'approval') {
+      const rid = typeof msg.rid === 'string' ? msg.rid.slice(0, 64) : null
+      try {
+        const db = sharedDatabase(PROJECT_DIR)
+        const result = msg.type === 'approval' ? approvalAction(db, { op: msg.op, id: msg.id }) : null
+        if (result) console.log(`[jarvis] owner approval: ${msg.op} draft ${msg.id} -> ${result.ok ? 'ok' : result.reason}`)
+        send({ type: 'approvals', rid, result, state: approvalsState(db, PROJECT_DIR) })
+      } catch (err) {
+        send({ type: 'approvals', rid, result: { ok: false, reason: err.message }, state: null })
       }
     }
 

@@ -80,6 +80,10 @@ report so the owner can look for a mobile number. Prefer businesses that show a 
 
 ## Collecting the details for the demo
 
+Write `features` and `highlights` in the client's language (Arabic for an Arab country,
+Indonesian for Indonesia), never with an English translation in brackets. Dish and drink
+names stay as the menu writes them.
+
 Right after a lead is saved, while its place page is still open, collect what makes its demo
 look like the real place, and save it with `save_lead_details`. Everything comes from this
 listing; if something is not there, leave it out.

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Scene } from './scene/Scene'
 import { Hud } from './ui/Hud'
 import { Boot } from './ui/Boot'
@@ -30,6 +30,8 @@ import {
   type Msg,
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
+import { TypeBox } from './ui/TypeBox'
+import { Approvals } from './ui/Approvals'
 import { probeCapabilities } from './lib/capabilities'
 import { env } from './config'
 
@@ -72,6 +74,10 @@ const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-
 export default function App() {
   const store = useStore
   const phase = useStore((s) => s.phase)
+  // The owner's approval screen (Approvals), opened from the button beside the
+  // text box or the A key.
+  const [approvalsOpen, setApprovalsOpen] = useState(false)
+  const closeApprovals = useCallback(() => setApprovalsOpen(false), [])
   const history = useRef<Msg[]>([])
   const speaker = useRef<ReturnType<typeof createSpeaker> | null>(null)
   const voice = useRef<Voice | null>(null)
@@ -306,6 +312,26 @@ export default function App() {
     }
 
     void respond(said)
+  }
+
+  /**
+   * A typed request (TypeBox). It works like a spoken one, and also from
+   * dormant: typing is as clear a "talk to me" as saying his name. An answer
+   * in flight is abandoned, as when someone starts talking over him.
+   */
+  const onTyped = (text: string) => {
+    const phase = store.getState().phase
+    if (phase === 'offline' || phase === 'boot') return
+    if (phase === 'thinking' || phase === 'tooling' || phase === 'speaking') {
+      silence()
+      turn.current++
+      interrupt()
+      store.getState().setActiveTool(null)
+      music.working(false)
+      sfx.duck(false)
+      music.duck(false)
+    }
+    void respond(text)
   }
 
   const onPartial = (text: string) => {
@@ -653,6 +679,16 @@ export default function App() {
         return
       }
 
+      // A opens the owner's approval screen.
+      if (e.key === 'a' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const p = store.getState().phase
+        if (p !== 'offline' && p !== 'boot') {
+          e.preventDefault()
+          setApprovalsOpen(true)
+        }
+        return
+      }
+
       // Escape stands the whole thing down — the one thing the old build had
       // no key for at all.
       if (e.key === 'Escape') {
@@ -703,6 +739,8 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
+      <TypeBox onSend={onTyped} onApprovals={() => setApprovalsOpen(true)} />
+      <Approvals open={approvalsOpen} onClose={closeApprovals} />
       <Ignition onStart={() => void powerOn()} />
     </>
   )

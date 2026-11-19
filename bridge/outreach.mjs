@@ -42,7 +42,9 @@ const OPT_OUT = {
   id: /\bbalas\s+(dengan\s+)?["'“]?(TIDAK|STOP)\b/i,
   // \b does not see Arabic letters as word characters, so the word after the
   // instruction is matched up to a space, punctuation or the end instead.
-  ar: /(ترد|رد|ردّ|أرسل|ارسل|اكتب)\s+(بكلمة\s+|كلمة\s+)?["«“]?(لا|توقف|STOP)(?=[\s.,،!؟"»”]|$)/i,
+  // The formal plural ("تردوا", "ردّوا") is how a polite message to a business
+  // is usually written, so it counts as much as the singular.
+  ar: /(تردّوا|تردوا|ردّوا|ردوا|أرسلوا|ارسلوا|اكتبوا|الرد|تردي|ترد|ردّ|رد|أرسل|ارسل|اكتب)\s+(بكلمة\s+|كلمة\s+)?["«“]?(لا|توقف|STOP)(?=[\s.,،!؟"»”]|$)/i,
   en: /\breply\s+(with\s+)?["'“]?(STOP|NO)\b/i,
 }
 
