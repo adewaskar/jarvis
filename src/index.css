@@ -2033,3 +2033,27 @@ kbd {
   cursor: default;
 }
 .usage-meter span { white-space: nowrap; }
+
+/* Background jobs (JobsTray), under the usage meter. */
+.jobs-tray {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(320px, 60vw);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+.job { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.job-title { font-size: 11px; color: #e6f4f8; }
+.job-line { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: color-mix(in srgb, var(--interface) 60%, #9fb8c0); }
+.job-running .job-title::before { content: '● '; color: var(--interface); }
+.job-failed .job-line, .job-interrupted .job-line { color: #ffb08a; }
+.job-done .job-title::before { content: '✓ '; color: #7be0a8; }
+@media (prefers-reduced-motion: no-preference) {
+  .job-running .job-title::before { animation: job-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes job-pulse { 50% { opacity: 0.35; } }

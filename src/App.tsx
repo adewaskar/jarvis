@@ -30,6 +30,7 @@ import {
   type Msg,
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
+import { watchJobs } from './lib/bridge'
 import { TypeBox } from './ui/TypeBox'
 import { Approvals } from './ui/Approvals'
 import { probeCapabilities } from './lib/capabilities'
@@ -585,6 +586,38 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
+
+  /**
+   * A background job finished. Said out loud once, briefly, and only when he
+   * is not in the middle of something else: the details wait until asked.
+   */
+  useEffect(() => {
+    const announced = new Set<number>()
+    let first = true
+    return watchJobs((_, changed) => {
+      if (first) {
+        first = false
+        return
+      }
+      if (!changed || announced.has(changed.id)) return
+      if (!['done', 'failed', 'cancelled'].includes(changed.status)) return
+      announced.add(changed.id)
+      const p = store.getState().phase
+      if (p !== 'listening' && p !== 'dormant') return
+      const what = changed.kind === 'daily' ? 'The daily run' : `The job "${changed.title}"`
+      const line =
+        changed.status === 'done'
+          ? `${what} has finished, sir. Ask me how it went.`
+          : changed.status === 'failed'
+            ? `${what} did not finish, sir. Ask me for the report.`
+            : `${what} was cancelled, sir.`
+      const s = createSpeaker()
+      speaker.current = s
+      s.say(line)
+      void s.end()
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // -- level pump + keys ----------------------------------------------------
 

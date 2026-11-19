@@ -165,6 +165,11 @@ export function decideTool(name, allowWrites = false, { projectWrites = true } =
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
 
+    // Background jobs (jobs.mjs). Starting, listing, reading and cancelling one
+    // changes nothing by itself: the helper a job runs is limited to its own
+    // tools, each behind the same checks as in a conversation.
+    if (server === 'jarvis_jobs') return true
+
     // The Lead Agents tools (memory.mjs), decided tool by tool. Reads always
     // run. The project writes touch only this project's own database, work log
     // and demos folder — nothing is sent, published or deleted by any of them,

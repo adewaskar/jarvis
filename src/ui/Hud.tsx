@@ -7,6 +7,7 @@ import { Effects } from './Effects'
 import { Pointer } from './Pointer'
 import { GestureGuide } from './GestureGuide'
 import { UsageMeter } from './UsageMeter'
+import { JobsTray } from './JobsTray'
 
 const statusText: Record<Phase, string> = {
   offline: 'OFFLINE',
@@ -208,6 +209,7 @@ export function Hud() {
           </span>
         </div>
         <UsageMeter />
+        <JobsTray />
         </div>
       </header>
 

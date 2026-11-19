@@ -175,6 +175,37 @@ export function watchUsage(fn: (u: UsageUpdate) => void) {
   onUsage = fn
 }
 
+// ---- Background jobs (bridge/jobs.mjs) --------------------------------------
+
+export type Job = {
+  id: number
+  kind: 'helper' | 'daily'
+  agent: string | null
+  title: string
+  status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  step: string | null
+  steps: number
+  cost: number
+  report: string | null
+}
+
+const jobListeners = new Set<(jobs: Job[], changed: Job | null) => void>()
+let knownJobs: Job[] = []
+/** The latest jobs, newest first, and which one just changed (null for a full list). */
+export function watchJobs(fn: (jobs: Job[], changed: Job | null) => void): () => void {
+  jobListeners.add(fn)
+  fn(knownJobs, null)
+  return () => jobListeners.delete(fn)
+}
+function takeJobs(list: Job[] | null, changed: Job | null) {
+  if (list) knownJobs = list
+  if (changed) knownJobs = [changed, ...knownJobs.filter((j) => j.id !== changed.id)].sort((a, b) => b.id - a.id).slice(0, 10)
+  for (const fn of jobListeners) fn(knownJobs, changed)
+}
+
 export type ConnectionState = 'open' | 'lost' | 'reconnected'
 let onConnection: ((state: ConnectionState) => void) | null = null
 export function watchConnection(fn: (state: ConnectionState) => void) {
@@ -246,6 +277,11 @@ function dispatch(ws: WebSocket) {
       const today = (msg as { usageToday?: UsageToday | null }).usageToday
       if (today) onUsage?.({ today })
       firstReady.resolve()
+    } else if (msg.type === 'jobs') {
+      takeJobs(((msg as { jobs?: Job[] }).jobs ?? []) as Job[], null)
+    } else if (msg.type === 'job') {
+      const job = (msg as { job?: Job }).job
+      if (job) takeJobs(null, job)
     } else if (msg.type === 'usage') {
       // A failed or interrupted request: no 'done', but tokens were used.
       const u = (msg as { usage?: UsageUpdate }).usage

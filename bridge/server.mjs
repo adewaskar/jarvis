@@ -24,6 +24,8 @@ import { visionServer } from './vision.mjs'
 import { memoryServer, sharedDatabase } from './memory.mjs'
 import { approvalAction, approvalsState } from './approvals.mjs'
 import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
+import { createJobRunner, jobsServer } from './jobs.mjs'
+import { stepLabel } from '../src/lib/steps.ts'
 import { demoServerFor } from './demos-http.mjs'
 import { actSitesFrom } from './browser-scope.mjs'
 import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
@@ -501,16 +503,17 @@ browser or a web page:
   their yes; the owner runs the command. Then record the *.netlify.app address
   they give you with \`record_demo_link\` (builder static, public true).
 - The daily run: when the owner says "start the day" (or "do today's work"), call
-  \`daily_plan\` and say the expected usage it gives in one short sentence before
-  starting. Then do its steps in order, each by its helper agent, one at a time,
-  in the foreground, telling the owner in a few words as each starts and ends. Give
-  each helper the exact number and leads from the plan ("save at most 1 new lead,
-  then stop"); the daily cap on new leads saves the owner's usage. If a
-  step fails or a helper stops (sign-in, credits, Chrome not reachable), say so and
-  go on with the next. Use our own builder for demos in the daily run; Lovable only
-  when the owner asks for it. End with ONE short list: each draft in its original
-  language with the English, the demos that need the owner's yes to publish, and
-  the open flags. Nothing is sent or published in the run.
+  \`daily_plan\`, say its steps and expected usage in one short sentence, then
+  \`start_job\` with kind "daily". It runs in the background, step by step, with
+  the exact limits from the plan, and nothing is sent or published by it. Tell the
+  owner it has started and that they can keep talking.
+- Long work in general (a lead search, details for many leads, a Lovable build)
+  goes to \`start_job\` with kind "helper", the helper's name and an exact task.
+  Quick things (a list, one demo from our builder, one draft) stay with the Agent
+  tool. When the owner asks how a job went, or about anything a job did ("how did
+  it go", "what did the search find"), call \`list_jobs\` and \`job_report\` FIRST
+  and answer from the report: never redo the work to find out. Read out the end
+  list (drafts, demos to publish, flags) briefly.
 
 `
 const PROMPT_EYES = `Your eyes:
@@ -1248,13 +1251,62 @@ const RESULT_FAILURES = {
   default: 'The turn ended without an answer.',
 }
 
+/**
+ * Background jobs (jobs.mjs). One runner for the whole bridge, not one per
+ * connection: that is the point, a job keeps going when the face closes. Every
+ * open face is told about each change, and a face that connects later gets the
+ * latest jobs straight away.
+ */
+const faces = new Set()
+const broadcastJob = (job) => {
+  const frame = JSON.stringify({ type: 'job', job })
+  for (const s of faces) if (s.readyState === s.OPEN) s.send(frame)
+  if (job && ['done', 'failed', 'cancelled'].includes(job.status)) {
+    console.log(`[jarvis] job ${job.id} ${job.status}: ${job.title}${job.cost ? ` (${money(job.cost)})` : ''}`)
+  }
+}
+const JOBS = HAS_AGENTS
+  ? createJobRunner({
+      database: () => sharedDatabase(PROJECT_DIR),
+      agents: PROJECT_AGENTS,
+      rules: projectPrompt(PROJECT_RULES),
+      runQuery: (prompt, options) => query({ prompt, options }),
+      servers: (agent, tools) => ({
+        jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
+        ...(!DISABLED.has('browser') && tools.some((t) => t.startsWith('mcp__jarvis_chrome__'))
+          ? { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites: ACT_SITES }) }
+          : {}),
+      }),
+      policyHook: enforcePolicy,
+      broadcast: broadcastJob,
+      describe: (raw, agent) => stepLabel(raw, agent),
+      baseOptions: {
+        cwd: WORKSPACE,
+        ...(process.env.JARVIS_CLAUDE_EXECUTABLE ? { pathToClaudeCodeExecutable: process.env.JARVIS_CLAUDE_EXECUTABLE } : {}),
+      },
+    })
+  : null
+
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
+  faces.add(socket)
+  if (JOBS) socket.send(JSON.stringify({ type: 'jobs', jobs: JOBS.list(5) }))
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.
   socket.send(
-    JSON.stringify({ type: 'ready', servers: Object.keys(MCP_SERVERS) }),
+    JSON.stringify({
+      type: 'ready',
+      servers: Object.keys(MCP_SERVERS),
+      // Today's usage straight away, so the meter shows before the first request.
+      usageToday: (() => {
+        try {
+          return usageOn(sharedDatabase(PROJECT_DIR))
+        } catch {
+          return null
+        }
+      })(),
+    }),
   )
 
   /** Resolves the pending user message into the SDK's input generator. */
@@ -1487,6 +1539,8 @@ wss.on('connection', (socket) => {
         // The work log and leads database (memory.mjs). Always on: without it
         // JARVIS forgets everything when the socket closes.
         jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
+        // Background jobs, on the bridge-wide runner above.
+        ...(JOBS ? { jarvis_jobs: jobsServer(JOBS, { agentNames: Object.keys(PROJECT_AGENTS) }) } : {}),
       },
       // The project's subagents from .claude/agents (project.mjs).
       ...(HAS_AGENTS ? { agents: PROJECT_AGENTS } : {}),
@@ -1797,6 +1851,7 @@ wss.on('connection', (socket) => {
 
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
+    faces.delete(socket)
     closed = true
     deliver?.(null)
     session.close?.()

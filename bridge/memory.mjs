@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { basename, dirname, join } from 'node:path'
 import { stamp } from './clock.mjs'
 import { USAGE_SCHEMA } from './usage.mjs'
+import { JOBS_SCHEMA } from './jobs.mjs'
 import { listLeads, markDoNotContact, saveLead, saveLeadDetails, whatsappProblem } from './leads.mjs'
 import { buildDemo } from './builder.mjs'
 import { claimsReport, htmlText } from './claims.mjs'
@@ -165,6 +166,7 @@ export function openDatabase(dir) {
   db.exec(OUTREACH_SCHEMA)
   db.exec(INBOX_SCHEMA)
   db.exec(USAGE_SCHEMA)
+  db.exec(JOBS_SCHEMA)
   return db
 }
 
