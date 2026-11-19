@@ -6,6 +6,7 @@ import { BladeSweep, Blades } from './Blades'
 import { Effects } from './Effects'
 import { Pointer } from './Pointer'
 import { GestureGuide } from './GestureGuide'
+import { UsageMeter } from './UsageMeter'
 
 const statusText: Record<Phase, string> = {
   offline: 'OFFLINE',
@@ -195,6 +196,7 @@ export function Hud() {
           </div>
         )}
 
+        <div className="status-col">
         <div className="status">
           <span className="dot" />
           <span className="status-text">
@@ -204,6 +206,8 @@ export function Hud() {
                 LISTENING and PROCESSING for the rest of the session. */}
             {phase === 'boot' && bootNote ? bootNote : statusText[phase]}
           </span>
+        </div>
+        <UsageMeter />
         </div>
       </header>
 

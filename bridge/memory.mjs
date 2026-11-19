@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { stamp } from './clock.mjs'
+import { USAGE_SCHEMA } from './usage.mjs'
 import { listLeads, markDoNotContact, saveLead, saveLeadDetails, whatsappProblem } from './leads.mjs'
 import { buildDemo } from './builder.mjs'
 import { claimsReport, htmlText } from './claims.mjs'
@@ -163,6 +164,7 @@ export function openDatabase(dir) {
   if (!columns.includes('details')) db.exec('ALTER TABLE businesses ADD COLUMN details TEXT')
   db.exec(OUTREACH_SCHEMA)
   db.exec(INBOX_SCHEMA)
+  db.exec(USAGE_SCHEMA)
   return db
 }
 

@@ -2010,3 +2010,26 @@ kbd {
 @media (max-width: 640px) {
   .approval-texts { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* The usage meter (UsageMeter): under the status line, top right. The two
+   share a column, so a status that wraps on a narrow screen pushes it down. */
+.status-col {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.usage-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: none;
+  color: color-mix(in srgb, var(--interface) 60%, #9fb8c0);
+  cursor: default;
+}
+.usage-meter span { white-space: nowrap; }

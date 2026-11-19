@@ -10,6 +10,7 @@ import { stamp } from './clock.mjs'
 import { leadDetails, listLeads } from './leads.mjs'
 import { DEFAULT_DAILY_LIMIT, firstMessagesToday, listDrafts } from './outreach.mjs'
 import { followUpsDue, listFlags } from './inbox.mjs'
+import { helperAverages, money, usageOn } from './usage.mjs'
 
 /** New leads looked for in one day at most: each costs a Maps visit and usage. */
 export const MAX_NEW_LEADS_PER_DAY = 5
@@ -91,10 +92,17 @@ export function dailyPlan(db, { now = new Date(), dailyLimit = DEFAULT_DAILY_LIM
     steps.push({ agent: 'outreach', task: `Write the first message for these leads (at most ${left} today).`, leads: needDraft.slice(0, left) })
   }
 
+  // About how much of the usage limit the run will take, from what each
+  // helper has cost on average in past requests (usage.mjs).
+  const averages = helperAverages(db, { now })
+  const estimate = steps.reduce((s, step) => s + (averages[step.agent]?.cost ?? 0), 0)
+  const known = steps.filter((step) => averages[step.agent]).length
+
   return {
     date,
     firstSentToday: sent,
     firstLeftToday: left,
+    usage: { today: usageOn(db, date), estimate, estimated: known, of: steps.length, averages },
     steps,
     approvals: { drafts, publish: needPublish, flags: listFlags(db) },
     skipped,
@@ -113,6 +121,17 @@ export function dailyPlanText(plan) {
     if (s.search) line += ` Last search used: "${s.search}" (use the owner's area if they named one).`
     lines.push(line)
   })
+  const u = plan.usage
+  if (u && plan.steps.length) {
+    const per = plan.steps
+      .filter((s, i, all) => u.averages[s.agent] && all.findIndex((t) => t.agent === s.agent) === i)
+      .map((s) => `${s.agent} about ${money(u.averages[s.agent].cost)} per run`)
+    lines.push(
+      u.estimated
+        ? `Expected usage, from past runs: about ${money(u.estimate)} for ${u.estimated} of the ${u.of} steps (${per.join(', ')}). Used so far today: ${money(u.today.cost)} in ${u.today.turns} requests.`
+        : `No past runs to estimate usage from yet. Used so far today: ${money(u.today.cost)} in ${u.today.turns} requests.`,
+    )
+  }
   const a = plan.approvals
   lines.push(
     'For the owner at the end (never done by an agent):',

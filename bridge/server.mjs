@@ -23,6 +23,7 @@ import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { memoryServer, sharedDatabase } from './memory.mjs'
 import { approvalAction, approvalsState } from './approvals.mjs'
+import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
 import { demoServerFor } from './demos-http.mjs'
 import { actSitesFrom } from './browser-scope.mjs'
 import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
@@ -179,10 +180,12 @@ const DISABLED = new Set(
 )
 
 /**
- * The orchestrator model. Override with JARVIS_MODEL to trade quality for pace
- * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
+ * The orchestrator model. Sonnet 5.5 by default: measured on this project's
+ * own requests it used about half of Opus 5's usage (~$0.06 against ~$0.12 a
+ * simple request) and answered in 8 s instead of 18 s. Set JARVIS_MODEL=
+ * claude-opus-5 for harder, longer reasoning at that cost.
  */
-const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5'
+const MODEL = process.env.JARVIS_MODEL ?? 'claude-sonnet-5-5'
 
 /**
  * How hard the model thinks before answering.
@@ -498,7 +501,8 @@ browser or a web page:
   their yes; the owner runs the command. Then record the *.netlify.app address
   they give you with \`record_demo_link\` (builder static, public true).
 - The daily run: when the owner says "start the day" (or "do today's work"), call
-  \`daily_plan\` and do its steps in order, each by its helper agent, one at a time,
+  \`daily_plan\` and say the expected usage it gives in one short sentence before
+  starting. Then do its steps in order, each by its helper agent, one at a time,
   in the foreground, telling the owner in a few words as each starts and ends. Give
   each helper the exact number and leads from the plan ("save at most 1 new lead,
   then stop"); the daily cap on new leads saves the owner's usage. If a
@@ -1289,6 +1293,42 @@ wss.on('connection', (socket) => {
    * listener over there has already heard.
    */
   let answering = null
+
+  /**
+   * The usage meter (usage.mjs). The SDK's totals add up over the session,
+   * so the previous totals are kept to take each request's own share; the
+   * tally splits it between JARVIS and its helpers.
+   */
+  let usageTotals = null
+  let tally = usageTally()
+  let askedText = null
+  const todayUsage = () => {
+    try {
+      return usageOn(sharedDatabase(PROJECT_DIR))
+    } catch {
+      return null
+    }
+  }
+  const settleUsage = (result) => {
+    try {
+      const { byModel, totals } = turnUsage(usageTotals, result)
+      usageTotals = totals
+      const agents = splitCost(byModel, tally.rows())
+      tally = usageTally()
+      const db = sharedDatabase(PROJECT_DIR)
+      const turn = recordTurn(db, { prompt: askedText, outcome: result.subtype, byModel, agents })
+      const today = usageOn(db)
+      const parts = agents.filter((a) => a.cost >= 0.005 || a.tokens >= 1000).map((a) => `${a.agent} ${money(a.cost)}`)
+      console.log(
+        `[jarvis] usage: ${money(turn.cost)} · ${tokenCount(turn.tokens)} tokens${parts.length > 1 ? ` (${parts.join(', ')})` : ''} · today ${money(today.cost)} in ${today.turns} requests`,
+      )
+      return { turn, today }
+    } catch (err) {
+      console.warn(`[jarvis] usage could not be recorded: ${err.message}`)
+      tally = usageTally()
+      return null
+    }
+  }
   const sendTurn = (msg) => send({ ...msg, ask: answering })
 
   /**
@@ -1583,6 +1623,8 @@ wss.on('connection', (socket) => {
                 announceTool(block.id, block.name, agentOf(msg.parent_tool_use_id))
               }
             }
+            // The usage meter: who spent what in this request.
+            tally.add(msg.message, agentOf(msg.parent_tool_use_id))
             break
           }
 
@@ -1600,7 +1642,9 @@ wss.on('connection', (socket) => {
             break
           }
 
-          case 'result':
+          case 'result': {
+            // Spent whether the request succeeded, failed or was cut short.
+            const usage = settleUsage(msg)
             // A result is not automatically a success. The error subtypes
             // carry no `result` field at all, so reporting them as 'done' with
             // empty text is indistinguishable from a turn that simply had
@@ -1610,7 +1654,8 @@ wss.on('connection', (socket) => {
               sendTurn({
                 type: 'done',
                 text: msg.result ?? '',
-                costUsd: msg.total_cost_usd ?? null,
+                costUsd: usage?.turn.cost ?? null,
+                usage,
               })
             } else if (cancelledAsk !== null && cancelledAsk === answering) {
               // Cancelled on purpose. The client bumps its turn counter before
@@ -1629,6 +1674,9 @@ wss.on('connection', (socket) => {
                 message: RESULT_FAILURES[msg.subtype] ?? RESULT_FAILURES.default,
               })
             }
+            // A failed or interrupted request still used tokens: the meter
+            // shows them too.
+            if (msg.subtype !== 'success' && usage) send({ type: 'usage', usage })
             cancelledAsk = null
             // Whatever was waiting on this turn to finish can go now. This is
             // the only place a turn is genuinely over.
@@ -1639,6 +1687,7 @@ wss.on('connection', (socket) => {
             seenTools.clear()
             heldTools.clear()
             break
+          }
 
           case 'system':
             if (msg.subtype === 'init') {
@@ -1647,7 +1696,7 @@ wss.on('connection', (socket) => {
               const usable = (msg.mcp_servers ?? [])
                 .filter((s) => s.status !== 'needs-auth' && s.status !== 'failed')
                 .map((s) => s.name)
-              send({ type: 'ready', servers: usable })
+              send({ type: 'ready', servers: usable, usageToday: todayUsage() })
               console.log(`[jarvis] ${usable.length} MCP servers available`)
             }
             break
@@ -1693,6 +1742,7 @@ wss.on('connection', (socket) => {
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
+        askedText = text
         if (deliver) {
           const resolve = deliver
           deliver = null

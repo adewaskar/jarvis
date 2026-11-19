@@ -54,7 +54,7 @@ test('the database is created with the SRS tables and counts the pipeline', () =
     .all()
     .map((r) => r.name)
   assert.deepEqual(tables, [
-    'businesses', 'chat_markers', 'demos', 'drafts', 'follow_ups', 'messages', 'owner_flags', 'statuses',
+    'businesses', 'chat_markers', 'demos', 'drafts', 'follow_ups', 'messages', 'owner_flags', 'statuses', 'usage_turns',
   ])
   assert.deepEqual(pipelineSummary(db, '2026-11-18'), { total: 0, byStatus: {}, followUpsDue: 0 })
 

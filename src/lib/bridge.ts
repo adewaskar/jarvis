@@ -160,6 +160,21 @@ export async function approvals(action?: { op: 'open' | 'sent' | 'discard'; id: 
   })
 }
 
+// ---- The usage meter --------------------------------------------------------
+
+export type UsageAgent = { agent: string; model: string | null; tokens: number; cost: number }
+export type UsageToday = { day: string; turns: number; cost: number; tokens: number }
+export type UsageUpdate = {
+  turn?: { cost: number; tokens: number; agents: UsageAgent[] }
+  today?: UsageToday | null
+}
+
+let onUsage: ((u: UsageUpdate) => void) | null = null
+/** What the last request used, and today's total (bridge/usage.mjs). */
+export function watchUsage(fn: (u: UsageUpdate) => void) {
+  onUsage = fn
+}
+
 export type ConnectionState = 'open' | 'lost' | 'reconnected'
 let onConnection: ((state: ConnectionState) => void) | null = null
 export function watchConnection(fn: (state: ConnectionState) => void) {
@@ -228,7 +243,13 @@ function dispatch(ws: WebSocket) {
         .map((s) => (typeof s === 'string' ? s : (s.name ?? '')))
         .filter(Boolean)
       onServers?.(servers)
+      const today = (msg as { usageToday?: UsageToday | null }).usageToday
+      if (today) onUsage?.({ today })
       firstReady.resolve()
+    } else if (msg.type === 'usage') {
+      // A failed or interrupted request: no 'done', but tokens were used.
+      const u = (msg as { usage?: UsageUpdate }).usage
+      if (u) onUsage?.(u)
     } else if (msg.type === 'panel' && msg.panel) {
       onPanel?.(msg.panel)
     } else if (msg.type === 'blade' && msg.blade) {
@@ -499,9 +520,12 @@ export async function ask(
             handlers.onTool(stepLabel(msg.name, msg.agent) ?? prettyToolName(msg.name), prettyToolName(msg.name))
             break
 
-          case 'done':
+          case 'done': {
+            const u = (msg as { usage?: UsageUpdate }).usage
+            if (u) onUsage?.(u)
             finish(msg.text ?? '')
             break
+          }
 
           case 'error':
             fail(new Error(msg.message ?? 'The bridge reported an error.'))
