@@ -37,7 +37,7 @@ const contacted = () => {
     language: 'id',
   })
   const now = new Date(2026, 10, 18, 10, 0)
-  const d = draftMessage(db, { lead_id: 1, kind: 'first', text: FIRST, english_text: 'Good afternoon… reply NO if not interested.' })
+  const d = draftMessage(db, { lead_id: 1, kind: 'first', text: FIRST, english_text: 'Good afternoon… reply TIDAK if not interested.' })
   openDraft(db, d.id, { now })
   confirmSent(db, d.id, { now })
   return db

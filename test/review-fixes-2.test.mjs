@@ -35,25 +35,25 @@ const day = (d, h = 10) => new Date(2026, 10, d, h, 0)
 test('1. no cold messages under another kind: reply and follow_up need a real conversation', () => {
   const db = setup()
   const id = add(db)
-  assert.match(draftMessage(db, { lead_id: id, kind: 'reply', text: SHORT, english_text: 'x' }).reason, /not been contacted/)
-  assert.match(draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x' }).reason, /not been contacted/)
+  assert.match(draftMessage(db, { lead_id: id, kind: 'reply', text: SHORT, english_text: 'x, reply TIDAK, STOP or no' }).reason, /not been contacted/)
+  assert.match(draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x, reply TIDAK, STOP or no' }).reason, /not been contacted/)
 
-  const first = draftMessage(db, { lead_id: id, kind: 'first', text: FIRST, english_text: 'x reply NO' }, day(18))
+  const first = draftMessage(db, { lead_id: id, kind: 'first', text: FIRST, english_text: 'x, reply TIDAK, STOP or no' }, day(18))
   openDraft(db, first.id, { now: day(18) })
   confirmSent(db, first.id, { now: day(18) })
   // Contacted, but they have not written: nothing to reply to.
-  assert.match(draftMessage(db, { lead_id: id, kind: 'reply', text: SHORT, english_text: 'x' }, day(18)).reason, /not written anything to reply to/)
+  assert.match(draftMessage(db, { lead_id: id, kind: 'reply', text: SHORT, english_text: 'x, reply TIDAK, STOP or no' }, day(18)).reason, /not written anything to reply to/)
   // The follow-up is not due until three days later, and then only once.
-  assert.match(draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x' }, day(19)).reason, /no follow-up is due/)
-  const f = draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x' }, day(21))
+  assert.match(draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x, reply TIDAK, STOP or no' }, day(19)).reason, /no follow-up is due/)
+  const f = draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x, reply TIDAK, STOP or no' }, day(21))
   assert.equal(f.drafted, true, f.reason)
-  assert.match(draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x' }, day(22)).reason, /only one/)
+  assert.match(draftMessage(db, { lead_id: id, kind: 'follow_up', text: SHORT, english_text: 'x, reply TIDAK, STOP or no' }, day(22)).reason, /only one/)
 })
 
 test('2. discarding an opened first message does not hand its place in the daily limit back', () => {
   const db = setup()
   const now = day(18)
-  const ids = [1, 2].map(() => draftMessage(db, { lead_id: add(db), kind: 'first', text: FIRST, english_text: 'x' }, now).id)
+  const ids = [1, 2].map(() => draftMessage(db, { lead_id: add(db), kind: 'first', text: FIRST, english_text: 'x, reply TIDAK, STOP or no' }, now).id)
   openDraft(db, ids[0], { now, dailyLimit: 1 })
   discardDraft(db, ids[0])
   assert.equal(firstMessagesToday(db, now), 1)
@@ -61,7 +61,7 @@ test('2. discarding an opened first message does not hand its place in the daily
 })
 
 test('3. the way to say no must be an instruction, not just the word', () => {
-  const first = (text, language = 'id') => checkDraft({ text, english_text: 'x', kind: 'first', language }).problem
+  const first = (text, language = 'id') => checkDraft({ text, english_text: 'x, reply TIDAK, STOP or no', kind: 'first', language }).problem
   const pad = ' Saya buatkan contoh website untuk usaha Ibu dan Bapak di kota ini.'.repeat(3)
   assert.match(first(`Anda tidak punya website.${pad}`), /how to say no/)
   assert.equal(first(`Halo Ibu.${pad} Kalau tidak berminat, cukup balas TIDAK.`), null)
@@ -72,12 +72,12 @@ test('3. the way to say no must be an instruction, not just the word', () => {
 
 test('4. Arabic "أسرع" as "quickest" is not pressure', () => {
   const ar = 'السلام عليكم ورحمة الله وبركاته، '.repeat(4)
-  assert.equal(checkDraft({ text: `${ar} أسرع طريقة للتواصل معنا هي واتساب.`, english_text: 'x', kind: 'reply', language: 'ar' }).problem, null)
-  assert.match(checkDraft({ text: `${ar} سارع بالحجز`, english_text: 'x', kind: 'reply', language: 'ar' }).problem, /pressure/)
+  assert.equal(checkDraft({ text: `${ar} أسرع طريقة للتواصل معنا هي واتساب.`, english_text: 'x, reply TIDAK, STOP or no', kind: 'reply', language: 'ar' }).problem, null)
+  assert.match(checkDraft({ text: `${ar} سارع بالحجز`, english_text: 'x, reply TIDAK, STOP or no', kind: 'reply', language: 'ar' }).problem, /pressure/)
 })
 
 test('5. prices in Arabic-Indic digits are caught', () => {
-  const p = (text) => checkDraft({ text, english_text: 'x', kind: 'reply', language: 'ar' }).problem
+  const p = (text) => checkDraft({ text, english_text: 'x, reply TIDAK, STOP or no', kind: 'reply', language: 'ar' }).problem
   assert.match(p('السعر ٥٠٠ ريال فقط'), /price/)
   assert.match(p('التكلفة ۳۰۰ دينار'), /price/)
 })
@@ -88,7 +88,7 @@ test('6. "not interested in X" in a long message is flagged for the owner, not a
 
   const db = setup()
   const id = add(db)
-  const d = draftMessage(db, { lead_id: id, kind: 'first', text: FIRST, english_text: 'x' }, day(18))
+  const d = draftMessage(db, { lead_id: id, kind: 'first', text: FIRST, english_text: 'x, reply TIDAK, STOP or no' }, day(18))
   openDraft(db, d.id, { now: day(18) })
   confirmSent(db, d.id, { now: day(18) })
   const r = recordIncoming(
@@ -109,7 +109,7 @@ test('6. "not interested in X" in a long message is flagged for the owner, not a
 test('7. a future time is refused, and an older STOP read out of order still counts', () => {
   const db = setup()
   const id = add(db)
-  const d = draftMessage(db, { lead_id: id, kind: 'first', text: FIRST, english_text: 'x' }, day(18))
+  const d = draftMessage(db, { lead_id: id, kind: 'first', text: FIRST, english_text: 'x, reply TIDAK, STOP or no' }, day(18))
   openDraft(db, d.id, { now: day(18) })
   confirmSent(db, d.id, { now: day(18) })
   const rec = (text, english, at) =>

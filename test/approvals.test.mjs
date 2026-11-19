@@ -39,11 +39,11 @@ test('the screen lists drafts with their English, and demos ready to publish wit
   assert.match(state.publish[0].preview, /^\/demo\/kopi-\d+-\d+\/index\.html$/)
 
   recordDemoLink(db, { lead_id: id, url: 'https://kopi-demo.netlify.app', builder: 'static', public: true })
-  const d = draftMessage(db, { lead_id: id, text: TEXT('https://kopi-demo.netlify.app'), english_text: 'Good afternoon…' })
+  const d = draftMessage(db, { lead_id: id, text: TEXT('https://kopi-demo.netlify.app'), english_text: 'Good afternoon… just reply TIDAK.' })
   assert.equal(d.drafted, true, d.reason)
   const after = approvalsState(db, dir)
   assert.equal(after.drafts.length, 1)
-  assert.equal(after.drafts[0].english, 'Good afternoon…')
+  assert.equal(after.drafts[0].english, 'Good afternoon… just reply TIDAK.')
   assert.equal(after.publish.length, 0)
   assert.equal(after.firstLeftToday, 15)
 })
@@ -51,7 +51,7 @@ test('the screen lists drafts with their English, and demos ready to publish wit
 test('open gives only a WhatsApp chat link; sent needs it opened first; discard works', async () => {
   const { db, id } = await setup()
   recordDemoLink(db, { lead_id: id, url: 'https://kopi-demo.netlify.app', builder: 'static', public: true })
-  const { id: draftId } = draftMessage(db, { lead_id: id, text: TEXT('https://kopi-demo.netlify.app'), english_text: 'Good afternoon…' })
+  const { id: draftId } = draftMessage(db, { lead_id: id, text: TEXT('https://kopi-demo.netlify.app'), english_text: 'Good afternoon… just reply TIDAK.' })
 
   assert.equal(approvalAction(db, { op: 'sent', id: draftId }).ok, false)
   const opened = approvalAction(db, { op: 'open', id: draftId })
@@ -67,7 +67,7 @@ test('open gives only a WhatsApp chat link; sent needs it opened first; discard 
 test('the daily limit and do-not-contact hold for the screen too', async () => {
   const { db, id } = await setup()
   recordDemoLink(db, { lead_id: id, url: 'https://kopi-demo.netlify.app', builder: 'static', public: true })
-  const { id: draftId } = draftMessage(db, { lead_id: id, text: TEXT('https://kopi-demo.netlify.app'), english_text: 'Good afternoon…' })
+  const { id: draftId } = draftMessage(db, { lead_id: id, text: TEXT('https://kopi-demo.netlify.app'), english_text: 'Good afternoon… just reply TIDAK.' })
   assert.match(approvalAction(db, { op: 'open', id: draftId }, { dailyLimit: 0 }).reason, /limit/)
   markDoNotContact(db, id, 'said no')
   assert.match(approvalAction(db, { op: 'open', id: draftId }).reason, /do not contact/)

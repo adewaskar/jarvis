@@ -237,7 +237,9 @@ export function listLeads(db, { status, city, limit = 20 } = {}) {
     .prepare(
       `SELECT b.id, b.name, b.category, b.city, b.phone, b.rating, b.review_count,
               b.website_status, b.benefit, b.language, b.maps_url, b.do_not_contact,
-              COALESCE(s.status, 'new_lead') AS status, s.changed_at
+              COALESCE(s.status, 'new_lead') AS status, s.changed_at,
+              (SELECT public_url FROM demos WHERE business_id = b.id AND public_url IS NOT NULL
+                ORDER BY id DESC LIMIT 1) AS demo_url
          FROM businesses b
          LEFT JOIN statuses s ON s.id = (
            SELECT id FROM statuses WHERE business_id = b.id

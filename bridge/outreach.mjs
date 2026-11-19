@@ -1,5 +1,6 @@
 import { stamp } from './clock.mjs'
 import { whatsappProblem } from './leads.mjs'
+import { greetingFor, lateNote, localTime, zoneFor } from './sendtime.mjs'
 
 /**
  * Outreach: first messages and replies, from draft to sent (SRS 4.4).
@@ -46,6 +47,15 @@ const OPT_OUT = {
   // is usually written, so it counts as much as the singular.
   ar: /(تردّوا|تردوا|ردّوا|ردوا|أرسلوا|ارسلوا|اكتبوا|الرد|تردي|ترد|ردّ|رد|أرسل|ارسل|اكتب)\s+(بكلمة\s+|كلمة\s+)?["«“]?(لا|توقف|STOP)(?=[\s.,،!؟"»”]|$)/i,
   en: /\breply\s+(with\s+)?["'“]?(STOP|NO)\b/i,
+}
+
+/** How each opt-out word may appear in the owner's English translation. */
+const OPT_OUT_IN_ENGLISH = {
+  TIDAK: ['TIDAK'],
+  STOP: ['STOP'],
+  NO: ['NO'],
+  لا: ['no', 'لا'],
+  توقف: ['stop', 'توقف'],
 }
 
 /**
@@ -118,8 +128,19 @@ export function checkDraft({ text, english_text: english, kind, language, demoUr
   if (kind === 'first') {
     if (words < 25) return { problem: `a first message of ${words} words is too short to be personal; aim for 60 to 90` }
     const optOut = OPT_OUT[language] ?? OPT_OUT.en
-    if (!optOut.test(body)) {
+    const said = optOut.exec(body)
+    if (!said) {
       return { problem: 'a first message must tell the client how to say no (for example "reply TIDAK if not interested")' }
+    }
+    // The owner reads the English, and the client replies with the exact word
+    // in the message, so the translation must name that same word: "balas
+    // TIDAK" is not "reply STOP".
+    const word = said[said.length - 1]
+    const shown = OPT_OUT_IN_ENGLISH[word.toUpperCase()] ?? OPT_OUT_IN_ENGLISH[word] ?? [word]
+    if (!shown.some((w) => new RegExp(`(^|[^\\p{L}])${w}($|[^\\p{L}])`, 'iu').test(english))) {
+      return {
+        problem: `the message asks the client to reply "${word}", but the English says something else; the English must say "${shown[0]}" too, so the owner knows the exact word`,
+      }
     }
     if (demoUrl && !body.includes(demoUrl)) return { problem: `include the demo link: ${demoUrl}` }
     if (!demoUrl) warnings.push('this lead has no published demo link yet; the message goes without one')
@@ -229,11 +250,25 @@ export function openDraft(db, draftId, { now = new Date(), dailyLimit = DEFAULT_
   }
   const number = chatNumber(lead.phone, lead.language)
   if (number.problem) return { opened: false, reason: number.problem }
+  // The greeting is set for the client's time now, not when it was written,
+  // and the saved draft is updated so what is recorded as sent is what goes.
+  const where = zoneFor(number.digits)
+  const local = where ? localTime(where.zone, now) : null
+  const greeted = local ? greetingFor(draft.text, draft.english_text, draft.language, local.hour) : { changed: false }
+  if (greeted.changed) {
+    db.prepare('UPDATE drafts SET text = ?, english_text = ? WHERE id = ?').run(greeted.text, greeted.english, draft.id)
+    draft.text = greeted.text
+    draft.english_text = greeted.english
+  }
+  const notes = []
+  if (greeted.changed) notes.push(`The greeting was set for the time in ${where.place}.`)
+  const late = local ? lateNote(local, where.place) : null
+  if (late) notes.push(late)
   if (draft.status === 'pending') {
     db.prepare("UPDATE drafts SET status = 'opened', opened_at = ? WHERE id = ?").run(stamp(now), draft.id)
   }
   const url = `https://web.whatsapp.com/send?phone=${number.digits}&text=${encodeURIComponent(draft.text)}`
-  return { opened: true, url, name: lead.name, text: draft.text, english: draft.english_text }
+  return { opened: true, url, name: lead.name, text: draft.text, english: draft.english_text, notes }
 }
 
 const addDays = (now, days) => {

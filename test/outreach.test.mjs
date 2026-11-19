@@ -45,7 +45,7 @@ const ID_TEXT =
   'ulasan bagus di Google Maps, terutama nasi gorengnya. Karena belum ada website, saya buatkan contoh website ' +
   'untuk Ibu, gratis. Dengan website, pelanggan baru lebih mudah menemukan menu dan lokasi Ibu. Bagaimana menurut ' +
   'Ibu? Kalau tidak berminat, cukup balas TIDAK dan saya tidak akan menghubungi lagi. Terima kasih.'
-const EN_TEXT = 'Good afternoon, Mrs. Sari. ... If you are not interested, just reply NO. Thank you.'
+const EN_TEXT = 'Good afternoon, Mrs. Sari. ... If you are not interested, just reply TIDAK. Thank you.'
 
 const draft = (db, id, over = {}) =>
   draftMessage(db, { lead_id: id, kind: 'first', text: ID_TEXT, english_text: EN_TEXT, ...over })
@@ -88,7 +88,7 @@ test('drafts are checked: translation, placeholders, pressure, opt-out, length, 
 
 test('Arabic first messages need Arabic text and an Arabic way to say no', () => {
   const ar = (body) =>
-    checkDraft({ text: body, english_text: 'x', kind: 'first', language: 'ar', demoUrl: null })
+    checkDraft({ text: body, english_text: 'x, reply TIDAK or no', kind: 'first', language: 'ar', demoUrl: null })
   const base = 'السلام عليكم ورحمة الله، '.repeat(8)
   assert.equal(ar(`${base} إذا لم تكن مهتمًا، أرسل لا فقط.`).problem, null)
   assert.match(ar(base).problem, /say no/)
@@ -123,10 +123,14 @@ test('open → owner presses Send → confirm: records the message, contacted, o
   // Cannot confirm before it was opened in WhatsApp.
   assert.equal(confirmSent(db, d.id).recorded, false)
 
-  const now = new Date(2026, 10, 18, 10, 0)
+  // 10:00 in Jakarta: the draft's "Selamat siang" becomes "Selamat pagi",
+  // in the English too, and the saved draft is what goes.
+  const now = new Date('2026-11-18T03:00:00Z')
   const o = openDraft(db, d.id, { now })
   assert.equal(o.opened, true)
-  assert.match(o.url, /^https:\/\/web\.whatsapp\.com\/send\?phone=628120000\d{4}&text=Selamat%20siang/)
+  assert.match(o.url, /^https:\/\/web\.whatsapp\.com\/send\?phone=628120000\d{4}&text=Selamat%20pagi/)
+  assert.match(o.english, /^Good morning/)
+  assert.deepEqual(o.notes, ['The greeting was set for the time in Jakarta.'])
   assert.equal(firstMessagesToday(db, now), 1)
 
   assert.deepEqual(confirmSent(db, d.id, { now }), { recorded: true })
@@ -180,7 +184,7 @@ test('the formal Arabic plural counts as a way to say no', async () => {
     'السلام عليكم ورحمة الله، لاحظنا أن كثيرًا من تقييمات المقهى تسأل عن القائمة، فأعددنا لكم موقعًا تجريبيًا ' +
     `فيه القائمة وساعات العمل والخريطة. تفضلوا بالاطلاع عليه. ${end}`
   for (const end of ['وإن لم يكن يهمكم، يكفي أن تردوا بكلمة لا.', 'إن لم يهمكم الأمر ردّوا بكلمة "لا".', 'يكفي الرد بكلمة لا.']) {
-    assert.equal(checkDraft({ text: body(end), english_text: 'x', kind: 'first', language: 'ar' }).problem, null, end)
+    assert.equal(checkDraft({ text: body(end), english_text: 'x, reply TIDAK or no', kind: 'first', language: 'ar' }).problem, null, end)
   }
-  assert.notEqual(checkDraft({ text: body('شكرًا لكم.'), english_text: 'x', kind: 'first', language: 'ar' }).problem, null)
+  assert.notEqual(checkDraft({ text: body('شكرًا لكم.'), english_text: 'x, reply TIDAK or no', kind: 'first', language: 'ar' }).problem, null)
 })

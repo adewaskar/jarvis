@@ -135,7 +135,7 @@ export type ApprovalsState = {
 }
 export type ApprovalsReply = {
   state: ApprovalsState | null
-  result: { ok: boolean; url?: string; reason?: string } | null
+  result: { ok: boolean; url?: string; reason?: string; notes?: string[] } | null
 }
 
 const approvalWaiters = new Map<string, (reply: ApprovalsReply) => void>()

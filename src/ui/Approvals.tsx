@@ -20,6 +20,9 @@ export function Approvals({ open, onClose }: { open: boolean; onClose: () => voi
   const [busy, setBusy] = useState<number | null>(null)
   const [confirming, setConfirming] = useState<number | null>(null)
   const [copied, setCopied] = useState<number | null>(null)
+  // Notes from the last button (the greeting was set for the client's time;
+  // it is late where the client is).
+  const [notes, setNotes] = useState<string[]>([])
 
   const load = useCallback(async () => {
     try {
@@ -52,6 +55,7 @@ export function Approvals({ open, onClose }: { open: boolean; onClose: () => voi
       if (!reply.result?.ok) setError(reply.result?.reason ?? 'That did not work.')
       else {
         setError('')
+        setNotes(reply.result.notes ?? [])
         if (op === 'open' && reply.result.url) window.open(reply.result.url, '_blank', 'noopener,noreferrer')
       }
     } catch (err) {
@@ -88,6 +92,9 @@ export function Approvals({ open, onClose }: { open: boolean; onClose: () => voi
         </header>
 
         {error && <p className="approvals-error" role="alert">{error}</p>}
+        {notes.map((n) => (
+          <p key={n} className="approvals-note" role="status">{n}</p>
+        ))}
         {!state && !error && <p className="approvals-empty">Loading…</p>}
         {nothing && <p className="approvals-empty">Nothing is waiting. Say or type "start the day" to do today's work.</p>}
 

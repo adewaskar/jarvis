@@ -74,3 +74,11 @@ test('site names are safe and stable', () => {
   assert.match(siteNameFor('COFFEE TO BREW / CTB', 'u'), /^coffee-to-brew-ctb-demo-[0-9a-f]{5}$/)
   assert.equal(decideTool('mcp__jarvis_memory__publish_plan'), true)
 })
+
+test('the lead list shows the public demo link, so Outreach can find it', async () => {
+  const { listLeads } = await import('../bridge/leads.mjs')
+  const { db, id } = await setup()
+  assert.equal(listLeads(db).find((l) => l.id === id).demo_url, null)
+  recordDemoLink(db, { lead_id: id, url: 'https://kopi-senja-demo.netlify.app', builder: 'static', public: true })
+  assert.equal(listLeads(db).find((l) => l.id === id).demo_url, 'https://kopi-senja-demo.netlify.app')
+})

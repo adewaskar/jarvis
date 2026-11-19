@@ -51,7 +51,7 @@ export function approvalAction(db, { op, id }, { now = new Date(), dailyLimit = 
     if (!r.opened) return { ok: false, reason: r.reason }
     // Only ever a WhatsApp Web chat link: the face opens nothing else.
     if (!/^https:\/\/web\.whatsapp\.com\/send\?phone=\d+&text=/.test(r.url)) return { ok: false, reason: 'unexpected link' }
-    return { ok: true, url: r.url }
+    return { ok: true, url: r.url, notes: r.notes ?? [] }
   }
   if (op === 'sent') {
     const r = confirmSent(db, draftId, { now })
