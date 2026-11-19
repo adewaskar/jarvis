@@ -128,7 +128,7 @@ const VETO_EXEMPT = new Set([
 
 /** jarvis_memory tools that only read. */
 export const MEMORY_READS = new Set([
-  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups', 'site_brief', 'site_upgrade_brief', 'check_demo_text', 'publish_plan', 'daily_plan',
+  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups', 'site_brief', 'site_upgrade_brief', 'check_demo_text', 'publish_plan', 'daily_plan', 'search_conversations', 'recent_conversations',
 ])
 
 /** jarvis_memory tools that write the project's own data, and nothing else. */

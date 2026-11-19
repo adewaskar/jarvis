@@ -25,6 +25,7 @@ import { memoryServer, sharedDatabase } from './memory.mjs'
 import { approvalAction, approvalsState } from './approvals.mjs'
 import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
 import { createJobRunner, jobsServer } from './jobs.mjs'
+import { saveExchange } from './conversations.mjs'
 import { stepLabel } from '../src/lib/steps.ts'
 import { demoServerFor } from './demos-http.mjs'
 import { actSitesFrom } from './browser-scope.mjs'
@@ -552,6 +553,11 @@ const PROMPT_MEMORY = `
 Memory of the work:
 - The \`jarvis_memory\` tools hold the work log and the leads database. They are
   the only memory that survives a restart; this conversation does not.
+- Past conversations are kept too: when the owner refers to something said or
+  decided before ("what did we decide about prices", "like I told you yesterday",
+  "the cafe we talked about"), call \`search_conversations\` with the key words, or
+  \`recent_conversations\` for "what were we doing", and answer from what was
+  actually said, with its date. If nothing is found, say so; never guess.
 - When the owner says "continue", asks where things stand, or starts new work,
   read the work log first with \`read_progress\`, then carry on from its "Next"
   items.
@@ -1699,6 +1705,17 @@ wss.on('connection', (socket) => {
           case 'result': {
             // Spent whether the request succeeded, failed or was cut short.
             const usage = settleUsage(msg)
+            // Memory of past conversations (conversations.mjs): the owner's
+            // words and the answer, never tool results.
+            try {
+              saveExchange(sharedDatabase(PROJECT_DIR), {
+                asked: askedText,
+                answered: msg.subtype === 'success' ? msg.result : null,
+                outcome: cancelledAsk !== null && cancelledAsk === answering ? 'interrupted' : msg.subtype,
+              })
+            } catch (err) {
+              console.warn(`[jarvis] the conversation could not be saved: ${err.message}`)
+            }
             // A result is not automatically a success. The error subtypes
             // carry no `result` field at all, so reporting them as 'done' with
             // empty text is indistinguishable from a turn that simply had

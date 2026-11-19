@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import { stamp } from './clock.mjs'
 import { USAGE_SCHEMA } from './usage.mjs'
 import { JOBS_SCHEMA } from './jobs.mjs'
+import { CONVERSATIONS_SCHEMA, exchangesText, recentConversations, searchConversations } from './conversations.mjs'
 import { listLeads, markDoNotContact, saveLead, saveLeadDetails, whatsappProblem } from './leads.mjs'
 import { buildDemo } from './builder.mjs'
 import { claimsReport, htmlText } from './claims.mjs'
@@ -167,6 +168,7 @@ export function openDatabase(dir) {
   db.exec(INBOX_SCHEMA)
   db.exec(USAGE_SCHEMA)
   db.exec(JOBS_SCHEMA)
+  db.exec(CONVERSATIONS_SCHEMA)
   return db
 }
 
@@ -430,6 +432,39 @@ export function memoryServer(dir, { previewBase = null } = {}) {
             return text(`Recorded the ${r.public ? 'public' : 'editor'} demo link for ${r.name}.`)
           } catch (err) {
             return text(`The link could not be recorded: ${err.message}`)
+          }
+        },
+      ),
+      // ---- Memory of past conversations (conversations.mjs) ------------------
+      tool(
+        'search_conversations',
+        'Search what the owner said and JARVIS answered in past conversations, by words ' +
+          '("prices", "Wisesa", "domain"). Use it whenever the owner refers to something ' +
+          'said or decided before, instead of guessing. Changes nothing.',
+        {
+          query: z.string().describe('The words to look for.'),
+          days: z.union([z.number(), z.string()]).optional().describe('How far back, in days (default 90).'),
+        },
+        async ({ query, days }) => {
+          try {
+            const { words, matches } = searchConversations(database(), { query, days: Number(days) || 90 })
+            if (!words.length) return text('Give one or more words to search for.')
+            return text(matches.length ? exchangesText(matches) : `Nothing in past conversations mentions: ${words.join(', ')}.`)
+          } catch (err) {
+            return text(`Past conversations could not be searched: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'recent_conversations',
+        'The latest exchanges with the owner, oldest first ("what were we talking about ' +
+          'yesterday?"). Changes nothing.',
+        { days: z.union([z.number(), z.string()]).optional().describe('How far back, in days (default 2).') },
+        async ({ days }) => {
+          try {
+            return text(exchangesText(recentConversations(database(), { days: Number(days) || 2 })))
+          } catch (err) {
+            return text(`Past conversations could not be read: ${err.message}`)
           }
         },
       ),
