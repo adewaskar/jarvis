@@ -7,6 +7,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
+import { actionProblem, isMapsPlace, labelProblem, newTabId, tabUrl, textOf, typedProblem } from './browser-scope.mjs'
 
 /**
  * JARVIS's hands on your actual browser.
@@ -595,7 +596,7 @@ async function resolveTab(given) {
  * a page — listing tabs, opening one — which are also the ones that would
  * deadlock if resolving a tab called them.
  */
-function forward(name, { needsTab = true } = {}) {
+function forward(name, { needsTab = true, retry = true } = {}) {
   return async (args) => {
     try {
       let sent = args ?? {}
@@ -606,8 +607,10 @@ function forward(name, { needsTab = true } = {}) {
       let reply = await link.call(name, sent)
       // The tab we remembered has gone — the user closed it, or Chrome was
       // restarted under us. Forget it and try once with a fresh one before
-      // reporting a browser that is actually working fine.
-      if (needsTab && reply?.error && /no tab available/i.test(JSON.stringify(reply.error))) {
+      // reporting a browser that is actually working fine. Never for an
+      // action: it was checked against the tab it was meant for, and a fresh
+      // tab could be anything (WhatsApp included).
+      if (retry && needsTab && reply?.error && /no tab available/i.test(JSON.stringify(reply.error))) {
         activeTab = null
         const tab = await resolveTab(undefined)
         if (tab !== null) reply = await link.call(name, { ...(args ?? {}), tabId: tab })
@@ -688,8 +691,58 @@ be clicked. Use chrome_page_text instead when you only want the prose.`
 /**
  * @param {{ allowWrites: boolean }} options
  */
-export function chromeServer({ allowWrites }) {
+/**
+ * The photo addresses on an open Google Maps place page.
+ *
+ * The accessibility tree names images but never gives their address, and the
+ * network log is empty once Chrome has cached them, so this reads them from
+ * the page itself. The script is fixed here, never written by a model: it only
+ * reads img sources and inline background images, keeps Google's place-photo
+ * addresses (lh*.googleusercontent.com/gps-cs-s|p|gps-proxy/…), drops the size
+ * suffix and returns at most 12. It changes nothing on the page.
+ */
+export const PAGE_PHOTOS_SCRIPT = `(() => {
+  const out = new Set()
+  const take = (u) => {
+    if (!u) return
+    const m = String(u).match(/https:\\/\\/lh\\d\\.googleusercontent\\.com\\/(gps-cs-s|p|gps-proxy)\\/[^"')\\s]+/)
+    if (m) out.add(m[0].replace(/=[^/]*$/, ''))
+  }
+  document.querySelectorAll('img').forEach((i) => take(i.currentSrc || i.src))
+  document.querySelectorAll('[style*="background-image"]').forEach((e) => take(e.style.backgroundImage))
+  return JSON.stringify([...out].slice(0, 12))
+})()`
+
+export function chromeServer({ allowWrites, actSites = [] }) {
   const tools = [
+    tool(
+      'chrome_page_photos',
+      'List the photo addresses on the Google Maps place page open in the browser ' +
+        '(at most 12, the business\'s own listing photos). Read-only: open the place page ' +
+        'with chrome_navigate first. Use them only for that business\'s demo.',
+      { tabId },
+      async (args) => {
+        // Only on a Google Maps place page: on any other page the same script
+        // would return that page's images, and they would be saved as the
+        // business's own photos.
+        const tab = await resolveTab(args?.tabId)
+        let url = null
+        try {
+          url = tabUrl(await link.call('tabs_context_mcp', {}), tab)
+        } catch {
+          url = null
+        }
+        if (!isMapsPlace(url)) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'Not done: open the business\'s Google Maps place page first (google.com/maps/place/…).' }],
+          }
+        }
+        const run = forward('javascript_tool', { retry: false })
+        return run({ tabId: tab, action: 'javascript_exec', text: PAGE_PHOTOS_SCRIPT })
+      },
+    ),
+
     tool(
       'chrome_status',
       'Check whether the user\'s browser is reachable, and which tabs exist. ' +
@@ -858,11 +911,107 @@ export function chromeServer({ allowWrites }) {
    * server is: it is pointed at a browser that is signed in to the user's mail,
    * their bank and their employer. A misheard sentence that merely reads a page
    * is a wasted turn; a misheard sentence that clicks a button on a page that
-   * is already authenticated is something else. The gate is the same one the
-   * rest of the bridge uses, so a user who has decided to trust it turns both
-   * on together.
+   * is already authenticated is something else.
+   *
+   * Lead Agents: they are also offered when `actSites` names sites (the site
+   * builders and Google search), and then every action first checks the tab's
+   * real address against that list (browser-scope.mjs). WhatsApp and payment
+   * pages are refused in every mode.
    */
-  if (allowWrites) {
+  const refuse = (why, url) => {
+    console.log(`[jarvis] browser action refused on ${url ?? 'unknown page'}: ${why}`)
+    return { isError: true, content: [{ type: 'text', text: `Not done: ${why}.` }] }
+  }
+
+  /**
+   * Every address the tab may be showing: what the tab list reports, and the
+   * URL of the document the reader actually parsed. They differ while a
+   * navigation is pending, and an action is allowed only if both pass.
+   */
+  const pageUrls = async (tab) => {
+    const urls = []
+    try {
+      const u = tabUrl(await link.call('tabs_context_mcp', {}), tab)
+      if (u) urls.push(u)
+    } catch {
+      /* unreadable: judged below */
+    }
+    try {
+      const m = /^URL:\s*(\S+)/m.exec(textOf(await link.call('get_page_text', { tabId: tab, max_chars: 200 })))
+      if (m) urls.push(m[1])
+    } catch {
+      /* unreadable: judged below */
+    }
+    return urls
+  }
+
+  /**
+   * The check in front of every click, key press, typed text and form fill:
+   * the tab's real address (both readings) against the site rules; outside
+   * full writes, a click only by ref, and only on an element whose label is
+   * not a payment, publishing, sign-in or integration control; no card
+   * numbers typed. A click or key press is followed by a short pause, so a
+   * navigation it starts has committed before the next action is checked.
+   */
+  /** Tabs this server opened: the only ones it may act in (outside full writes) or close. */
+  const openedTabs = new Set()
+
+  const guarded =
+    (handler, { kind }) =>
+    async (args) => {
+      const tab = await resolveTab(args?.tabId)
+      if (tab === null) return refuse('there is no browser tab to act in')
+      // Only in a tab JARVIS opened itself: never in one the owner left open
+      // (a Maps search, their mail), whatever site it shows.
+      if (!allowWrites && !openedTabs.has(Number(tab))) {
+        return refuse('act only in a tab you opened yourself: call chrome_new_tab, then chrome_navigate to the page, and try again')
+      }
+      const urls = await pageUrls(tab)
+      if (!urls.length) return refuse('the page address could not be read, so nothing is clicked or typed')
+      for (const url of urls) {
+        const problem = actionProblem(url, { allowWrites, actSites })
+        if (problem) return refuse(problem, url)
+      }
+      if (!allowWrites && kind === 'click' && !args?.ref) {
+        return refuse('click by ref (from chrome_read_page or chrome_find), never by coordinates', urls[0])
+      }
+      if (!allowWrites && args?.ref && (kind === 'click' || kind === 'form')) {
+        let label = ''
+        try {
+          label = textOf(await link.call('read_page', { tabId: tab, ref_id: String(args.ref), depth: 3, max_chars: 800 }))
+        } catch {
+          label = ''
+        }
+        if (!label.trim()) return refuse('that element could not be read, so it is not used', urls[0])
+        const problem = labelProblem(label)
+        if (problem) return refuse(problem, urls[0])
+      }
+      if (kind === 'type' || kind === 'form') {
+        const problem = typedProblem(String(args?.text ?? args?.value ?? ''))
+        if (problem) return refuse(problem, urls[0])
+      }
+      const out = await handler({ ...(args ?? {}), tabId: tab })
+      if (kind === 'click' || kind === 'key') await new Promise((r) => setTimeout(r, 1200))
+      return out
+    }
+
+  if (allowWrites || actSites.length) {
+    tools.push(
+      tool(
+        'chrome_wait',
+        'Wait a few seconds (at most 30) for a page to finish something, such as a site ' +
+          'builder generating a website. Changes nothing.',
+        { seconds: z.union([z.number(), z.string()]).optional().catch(undefined) },
+        async ({ seconds }) => {
+          const s = Math.min(30, Math.max(1, Number(seconds) || 5))
+          await new Promise((r) => setTimeout(r, s * 1000))
+          return { content: [{ type: 'text', text: `Waited ${s} seconds.` }] }
+        },
+      ),
+    )
+  }
+
+  if (allowWrites || actSites.length) {
     tools.push(
       tool(
         'chrome_click',
@@ -878,21 +1027,21 @@ export function chromeServer({ allowWrites }) {
             .describe('[x, y] fallback when there is no ref.'),
           tabId,
         },
-        async (args) => forward('computer')({ action: 'left_click', ...args }),
+        guarded(async (args) => forward('computer', { retry: false })({ action: 'left_click', ...args }), { kind: 'click' }),
       ),
 
       tool(
         'chrome_type',
-        'Type text into whatever is focused. Click the field first.',
+        'Type text into whatever is focused. Click the field first. Never type a password.',
         { text: z.string(), tabId },
-        async (args) => forward('computer')({ action: 'type', ...args }),
+        guarded(async (args) => forward('computer', { retry: false })({ action: 'type', ...args }), { kind: 'type' }),
       ),
 
       tool(
         'chrome_key',
         'Press a key or chord, e.g. "Return", "Escape", "cmd+a".',
         { text: z.string().describe('The key to press.'), tabId },
-        async (args) => forward('computer')({ action: 'key', ...args }),
+        guarded(async (args) => forward('computer', { retry: false })({ action: 'key', ...args }), { kind: 'key' }),
       ),
 
       tool(
@@ -904,7 +1053,7 @@ export function chromeServer({ allowWrites }) {
           value: z.union([z.string(), z.number(), z.boolean()]),
           tabId,
         },
-        forward('form_input'),
+        guarded(forward('form_input', { retry: false }), { kind: 'form' }),
       ),
 
       tool(
@@ -912,24 +1061,39 @@ export function chromeServer({ allowWrites }) {
         'Open a fresh blank tab and work in it from now on.',
         {},
         async (args) => {
-          const out = await forward('tabs_create_mcp', { needsTab: false })(args)
-          // Whatever was just opened is what the next action should land in.
-          activeTab = null
-          return out
+          let reply
+          try {
+            reply = await link.call('tabs_create_mcp', args ?? {})
+          } catch (err) {
+            return refuse(`the browser could not open a tab (${err?.message ?? err})`)
+          }
+          // The new tab, by the id the browser gave it, is where the next
+          // action lands: not whichever tab happens to be listed first.
+          const created = newTabId(reply)
+          if (created !== null) {
+            activeTab = created
+            openedTabs.add(created)
+          } else {
+            activeTab = null
+          }
+          return toResult(reply)
         },
       ),
 
       tool(
         'chrome_close_tab',
-        'Close a tab by id.',
+        'Close a tab JARVIS opened itself, by id.',
         {
           tabId: z
             .union([z.number(), z.string()])
             .describe('The numeric tabId to close, from chrome_tabs.'),
         },
         async (args) => {
+          const id = Number(args.tabId)
+          if (!allowWrites && !openedTabs.has(id)) return refuse('only tabs JARVIS opened itself are closed')
           const out = await forward('tabs_close_mcp', { needsTab: false })(args)
-          if (Number(args.tabId) === activeTab) activeTab = null
+          openedTabs.delete(id)
+          if (id === activeTab) activeTab = null
           return out
         },
       ),

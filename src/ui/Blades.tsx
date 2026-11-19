@@ -59,9 +59,15 @@ function viaBridge(raw: string, route: 'img' | 'media'): string {
   return `${BRIDGE_HTTP_URL}/${route}?url=${encodeURIComponent(src)}`
 }
 
-/** A whole document, rendered by the bridge so it can be framed at all. */
+/**
+ * A whole document, rendered by the bridge so it can be framed at all. The
+ * project's own demo websites are already served by the bridge (/demo/…, with
+ * a no-script policy), so they are framed as they are, never re-fetched.
+ */
 const pageUrl = (url: string, mode: 'reader' | 'live') =>
-  `${BRIDGE_HTTP_URL}/page?mode=${mode}&url=${encodeURIComponent(url)}`
+  url.startsWith(`${BRIDGE_HTTP_URL}/demo/`)
+    ? url
+    : `${BRIDGE_HTTP_URL}/page?mode=${mode}&url=${encodeURIComponent(url)}`
 
 /**
  * The three embed hosts, and only these.

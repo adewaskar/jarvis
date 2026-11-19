@@ -162,7 +162,7 @@ export default function App() {
           store.getState().appendToLastTurn(delta)
           spk.push(delta)
         },
-        onTool: (name) => {
+        onTool: (name, raw) => {
           if (stale()) return
           // Only claim the tooling phase while he has nothing to say yet.
           // Setting it unconditionally pinned the machine in 'tooling' for the
@@ -177,7 +177,7 @@ export default function App() {
           // chain of five tools shouldn't produce five apologies.
           if (!filled && !started) {
             filled = true
-            spk.say(forTool(name))
+            spk.say(forTool(raw ?? name))
           }
         },
       })

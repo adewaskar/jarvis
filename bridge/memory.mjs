@@ -1,10 +1,14 @@
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { stamp } from './clock.mjs'
-import { listLeads, markDoNotContact, saveLead } from './leads.mjs'
+import { listLeads, markDoNotContact, saveLead, saveLeadDetails, whatsappProblem } from './leads.mjs'
 import { buildDemo } from './builder.mjs'
+import { claimsReport, htmlText } from './claims.mjs'
+import { publishPlan } from './publish.mjs'
+import { dailyPlan, dailyPlanText } from './daily.mjs'
+import { recordDemoLink, siteBrief, siteUpgrade } from './sitebrief.mjs'
 import {
   OUTREACH_SCHEMA,
   confirmSent,
@@ -153,6 +157,10 @@ export function openDatabase(dir) {
   db.exec('PRAGMA busy_timeout = 5000;')
   db.exec('PRAGMA foreign_keys = ON;')
   db.exec(SCHEMA)
+  // Added after the first leads were saved: photos, favourites, features and
+  // highlights for the demo, as JSON (leads.mjs saveLeadDetails).
+  const columns = db.prepare('PRAGMA table_info(businesses)').all().map((c) => c.name)
+  if (!columns.includes('details')) db.exec('ALTER TABLE businesses ADD COLUMN details TEXT')
   db.exec(OUTREACH_SCHEMA)
   db.exec(INBOX_SCHEMA)
   return db
@@ -177,7 +185,7 @@ export function pipelineSummary(db, today = stamp().slice(0, 10)) {
          FROM businesses b
          LEFT JOIN statuses s ON s.id = (
            SELECT id FROM statuses WHERE business_id = b.id
-            ORDER BY changed_at DESC, id DESC LIMIT 1)
+            ORDER BY id DESC LIMIT 1)
         GROUP BY 1 ORDER BY 1`,
     )
     .all()
@@ -199,7 +207,7 @@ const lines = (note) =>
     .describe(note)
 
 /** The in-process MCP server: `jarvis_memory`. */
-export function memoryServer(dir) {
+export function memoryServer(dir, { previewBase = null } = {}) {
   const database = () => sharedDatabase(dir)
 
   return createSdkMcpServer({
@@ -327,6 +335,159 @@ export function memoryServer(dir) {
         },
       ),
       tool(
+        'save_lead_details',
+        "Save what the demo shows beyond the basics, all of it seen on the business's own Google " +
+          'Maps listing: photos (from chrome_page_photos), favourites (dishes or drinks the menu ' +
+          'marks popular or reviewers praise, no prices), features (amenities such as dine-in, ' +
+          'takeaway, prayer room, parking), highlights (short true facts from reviews, in the ' +
+          "client's language) and the weekly opening hours. Never invent any of it. A second call " +
+          'replaces the first.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          photos: z.array(z.string()).optional().describe('Addresses returned by chrome_page_photos.'),
+          favourites: z.array(z.string()).optional().describe('Up to 8, each a dish/drink/product name.'),
+          features: z.array(z.string()).optional().describe("Up to 10 amenities, in the client's language."),
+          highlights: z
+            .array(z.string())
+            .optional()
+            .describe("Up to 4 short true facts from reviews, in the client's language."),
+          hours: z.string().optional().describe('The weekly schedule, e.g. "Setiap hari 06.00–24.00".'),
+        },
+        async ({ lead_id: leadId, ...input }) => {
+          try {
+            const r = saveLeadDetails(database(), leadId, input)
+            if (!r.saved) return text(`Not saved: ${r.reason}.`)
+            const counts = Object.entries(r.counts).map(([k, n]) => `${n} ${k}`).join(', ')
+            return text(`Saved for ${r.name}: ${counts}.`)
+          } catch (err) {
+            return text(`The details could not be saved: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'site_brief',
+        'Get the exact instructions to paste into a site builder (Lovable, Bolt, v0) to make ' +
+          "this lead's demo: written from its real record only, forbidding invented content " +
+          'and any backend, with the demo banner and a request for motion and 3D. Paste it as ' +
+          'it is; never write your own instructions for the builder.',
+        { lead_id: z.union([z.number(), z.string()]) },
+        async ({ lead_id: leadId }) => {
+          try {
+            const lead = database().prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
+            if (!lead) return text('No lead with that id.')
+            if (lead.do_not_contact) return text(`${lead.name} is marked do not contact: no demo.`)
+            if (whatsappProblem(lead)) return text(`${whatsappProblem(lead)}: no demo.`)
+            return text(siteBrief(lead))
+          } catch (err) {
+            return text(`The brief could not be made: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'site_upgrade_brief',
+        "Get the exact follow-up message that brings a lead's existing site-builder project up " +
+          'to the current design (motion, Google preview, table QR code, the 3D page) without ' +
+          'changing its content, and the project link it was saved under. Paste the message as ' +
+          'it is, in that project, never in a new one.',
+        { lead_id: z.union([z.number(), z.string()]) },
+        async ({ lead_id: leadId }) => {
+          try {
+            const db = database()
+            const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
+            if (!lead) return text('No lead with that id.')
+            if (lead.do_not_contact) return text(`${lead.name} is marked do not contact: no demo.`)
+            const project = db
+              .prepare("SELECT template, local_path FROM demos WHERE business_id = ? AND local_path LIKE 'https://%' ORDER BY id DESC LIMIT 1")
+              .get(lead.id)
+            if (!project) return text(`${lead.name} has no site-builder project yet: make one with site_brief first.`)
+            return text(`Project (${project.template}): ${project.local_path}\n\nMessage to paste:\n${siteUpgrade(lead)}`)
+          } catch (err) {
+            return text(`The upgrade could not be prepared: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'record_demo_link',
+        'Record the link of a demo made in a site builder. public=true only for a link anyone ' +
+          'can open (a published *.lovable.app address, for example), which happens only after ' +
+          'the owner said yes to publishing; the builder\'s own editor link is public=false. ' +
+          'For a demo from our own builder that the owner published on Netlify, use builder ' +
+          '"static" and public=true with its *.netlify.app address.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          url: z.string(),
+          builder: z.enum(['lovable', 'bolt', 'v0', 'other', 'static']),
+          public: z.boolean(),
+        },
+        async (args) => {
+          try {
+            const r = recordDemoLink(database(), args)
+            if (!r.recorded) return text(`Not recorded: ${r.reason}.`)
+            return text(`Recorded the ${r.public ? 'public' : 'editor'} demo link for ${r.name}.`)
+          } catch (err) {
+            return text(`The link could not be recorded: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'daily_plan',
+        'Start of the daily run ("start the day"): where every lead stands, today\'s first-message ' +
+          'allowance, and the steps to do in order, each with its helper agent and leads, plus ' +
+          'what waits for the owner at the end. Changes nothing.',
+        {},
+        async () => {
+          try {
+            return text(dailyPlanText(dailyPlan(database())))
+          } catch (err) {
+            return text(`The daily plan could not be made: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'publish_plan',
+        'Before a demo from our own builder goes public: run every check (not do not contact, ' +
+          'a WhatsApp number, the claims check clean) and get the exact Netlify command. ' +
+          'Publishes nothing. Show the owner the command and ask for a yes to that exact ' +
+          'publish; the owner runs it, then record the *.netlify.app address it prints with ' +
+          'record_demo_link (builder static, public true).',
+        { lead_id: z.union([z.number(), z.string()]) },
+        async ({ lead_id: leadId }) => {
+          try {
+            const p = publishPlan(database(), dir, leadId)
+            if (!p.ready) return text(`Not ready to publish: ${p.reason}.`)
+            return text(
+              `${p.name} is ready to publish from ${p.folder} to the free Netlify project "${p.site}"` +
+                (p.redeploy ? ' (an update of the address already recorded)' : ' (a new public address)') +
+                '. Checks passed: not do not contact, WhatsApp number, claims check clean. ' +
+                'Only after the owner says yes, the owner runs this in the project folder (the first ' +
+                `time, Netlify asks them to sign in in their own browser): ${p.command}`,
+            )
+          } catch (err) {
+            return text(`The publish check failed: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'check_demo_text',
+        'Check the visible text of a demo page (for example the site builder preview, read with ' +
+          'chrome_page_text) for claims the saved facts do not back: praise, years, prices, ' +
+          'quotes, testimonials and numbers. Use it on every page of a demo before reporting it. ' +
+          'Changes nothing.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          page_text: z.string().describe('The page text, as chrome_page_text returned it.'),
+        },
+        async ({ lead_id: leadId, page_text: pageText }) => {
+          try {
+            const lead = database().prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
+            if (!lead) return text('No lead with that id.')
+            return text(claimsReport(pageText, lead).summary)
+          } catch (err) {
+            return text(`The page could not be checked: ${err.message}`)
+          }
+        },
+      ),
+      tool(
         'build_demo',
         'Build the demo website for one saved lead, from its real details only, into the ' +
           "project's demos folder (static pages: home, menu/products/services, about, contact; " +
@@ -335,11 +496,22 @@ export function memoryServer(dir) {
         { id: z.union([z.number(), z.string()]).describe('The lead id.') },
         async ({ id }) => {
           try {
-            const r = buildDemo(database(), dir, id)
+            const r = await buildDemo(database(), dir, id)
             if (!r.built) return text(`Not built: ${r.reason}.`)
+            const folder = r.folder
+            const pages = readdirSync(folder).filter((f) => f.endsWith('.html'))
+            const pageText = pages.map((f) => htmlText(readFileSync(join(folder, f), 'utf8'))).join('\n')
+            const lead = database().prepare('SELECT * FROM businesses WHERE id = ?').get(Number(id))
+            const claims = claimsReport(pageText, lead)
+            const preview = previewBase ? `${previewBase}/${encodeURIComponent(basename(r.folder))}/index.html` : null
             return text(
-              `Built the ${r.kind} demo for ${r.name} in ${r.language}: ${r.pages.join(', ')} in ${r.folder}. ` +
-                'Not published. The owner should review it before anything else happens.',
+              `Built the ${r.kind} demo for ${r.name} in ${r.language} with ${r.photos} listing photos: ${r.pages.join(', ')} in ${r.folder}. ` +
+                'Not published. The owner should review it before anything else happens.' +
+                (claims.clean ? ' Claims check: clean.' : ` Claims check found something to tell the owner: ${claims.summary}`) +
+                (preview
+                  ? ` To show it, open a blade with kind "article", mode "live" and url ${preview} ` +
+                    '(never the folder path: the display opens web addresses only).'
+                  : ''),
             )
           } catch (err) {
             return text(`The demo could not be built: ${err.message}`)

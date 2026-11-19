@@ -60,7 +60,7 @@ export const mayBeOptOut = (original, english) => !isClearOptOut(original, engli
 
 const currentStatus = (db, id) =>
   db
-    .prepare('SELECT status FROM statuses WHERE business_id = ? ORDER BY changed_at DESC, id DESC LIMIT 1')
+    .prepare('SELECT status FROM statuses WHERE business_id = ? ORDER BY id DESC LIMIT 1')
     .get(id)?.status ?? 'new_lead'
 
 /** When the last recorded message from this client arrived, or null. */

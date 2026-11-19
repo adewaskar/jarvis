@@ -128,12 +128,12 @@ const VETO_EXEMPT = new Set([
 
 /** jarvis_memory tools that only read. */
 export const MEMORY_READS = new Set([
-  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups',
+  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups', 'site_brief', 'site_upgrade_brief', 'check_demo_text', 'publish_plan', 'daily_plan',
 ])
 
 /** jarvis_memory tools that write the project's own data, and nothing else. */
 export const MEMORY_PROJECT_WRITES = new Set([
-  'log_progress', 'save_lead', 'build_demo', 'mark_do_not_contact',
+  'log_progress', 'save_lead', 'save_lead_details', 'build_demo', 'record_demo_link', 'mark_do_not_contact',
   'draft_message', 'open_draft', 'confirm_sent', 'discard_draft',
   'record_reply', 'set_status', 'flag_for_owner', 'resolve_flag',
 ])
@@ -359,6 +359,15 @@ export function checkToolUse(name, input, { allowWrites = false, projectWrites =
       pathProblem(input?.[field], { cwd, roots }) ??
       (WRITING_TOOLS.has(name) ? projectWriteProblem(input?.[field], { cwd, project }) : null)
     if (problem) return { allow: false, reason: `Blocked: ${problem}.` }
+  }
+  if ((name === 'Agent' || name === 'Task') && input?.run_in_background) {
+    // A background subagent outlives the turn: the owner hears "on it" and
+    // never the result, and nothing reports a failure. Agents run in the
+    // foreground so their report always comes back.
+    return {
+      allow: false,
+      reason: 'Blocked: run the agent in the foreground (without run_in_background) and wait for its report.',
+    }
   }
   if (name === 'WebFetch') {
     // The bridge's own fetches refuse the LAN and cloud metadata; the built-in

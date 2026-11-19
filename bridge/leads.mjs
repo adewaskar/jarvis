@@ -1,4 +1,8 @@
 import { stamp } from './clock.mjs'
+import { praiseIn } from './praise.mjs'
+
+/** A highlight that says it comes from reviews. */
+const REVIEW_BACKED = /\d+\s*(ulasan|reviews?|مراجع|تقييم)|disebut|menurut (ulasan|pengunjung)|reviewers?|pengulas|according to reviews|يذكر|حسب (المراجعات|التقييمات)/i
 
 /**
  * Leads: saving what the Lead Finder found, listing them, and marking anyone
@@ -100,6 +104,54 @@ function findExisting(db, lead) {
   )
 }
 
+// ---------------------------------------------------------------------------
+// WhatsApp reach: offers go out on WhatsApp only, so a business whose only
+// number is a landline cannot be offered anything, and no work is done for it.
+// ---------------------------------------------------------------------------
+
+/** Country code → the first digit(s) of a mobile number there. */
+const MOBILE_START = {
+  62: /^8/, // Indonesia
+  966: /^5/, // Saudi Arabia
+  971: /^5/, // UAE
+  20: /^1/, // Egypt
+  962: /^7/, // Jordan
+  965: /^[569]/, // Kuwait
+  974: /^[3567]/, // Qatar
+  968: /^[79]/, // Oman
+  973: /^3/, // Bahrain
+}
+
+/**
+ * 'mobile', 'landline', 'none' (no number) or 'unknown' (a country or format
+ * this does not know: then nothing is blocked, the owner judges).
+ */
+export function phoneKind(phone, language = null) {
+  const raw = String(phone ?? '').trim()
+  let digits = raw.replace(/\D/g, '')
+  if (!digits) return 'none'
+  if (!raw.startsWith('+') && digits.startsWith('0')) {
+    // A local number. Only Indonesian local numbers are read: 08… is mobile,
+    // 021… and other area codes are landlines.
+    if (language && language !== 'id') return 'unknown'
+    digits = `62${digits.slice(1)}`
+  }
+  for (const code of Object.keys(MOBILE_START).sort((a, b) => b.length - a.length)) {
+    if (digits.startsWith(code)) return MOBILE_START[code].test(digits.slice(code.length)) ? 'mobile' : 'landline'
+  }
+  return 'unknown'
+}
+
+/** Why no work is done for this lead because WhatsApp cannot reach it, or null. */
+export function whatsappProblem(lead) {
+  const kind = phoneKind(lead?.phone, lead?.language)
+  if (kind === 'landline') {
+    return `${lead.name}'s number (${lead.phone}) is a landline, which WhatsApp cannot reach; it is skipped unless the owner finds a mobile number`
+  }
+  if (kind === 'none') return `${lead.name} has no phone number saved, so WhatsApp cannot reach it; it is skipped unless the owner finds one`
+  return null
+}
+
 /**
  * Saves one lead, or says why not. Never throws for a bad lead: the reason
  * goes back to the agent so it can fix the lead or skip the business.
@@ -170,7 +222,9 @@ export function saveLead(db, lead, now = new Date()) {
     at,
     lead.source_search ? `found by search: ${lead.source_search}` : null,
   )
-  return { saved: true, id }
+  // Saved, so it is never searched and judged again, but no work follows.
+  const reach = whatsappProblem({ name, phone: lead.phone, language })
+  return reach ? { saved: true, id, no_whatsapp: true, note: `${reach}. Do not collect details for it.` } : { saved: true, id }
 }
 
 /**
@@ -187,7 +241,7 @@ export function listLeads(db, { status, city, limit = 20 } = {}) {
          FROM businesses b
          LEFT JOIN statuses s ON s.id = (
            SELECT id FROM statuses WHERE business_id = b.id
-            ORDER BY changed_at DESC, id DESC LIMIT 1)
+            ORDER BY id DESC LIMIT 1)
         ORDER BY CASE b.website_status WHEN 'none' THEN 0 WHEN 'social_only' THEN 1 ELSE 2 END,
                  COALESCE(b.review_count, 0) DESC, COALESCE(b.rating, 0) DESC, b.id`,
     )
@@ -196,6 +250,9 @@ export function listLeads(db, { status, city, limit = 20 } = {}) {
   return rows
     .filter((r) => (status ? r.status === status : !r.do_not_contact))
     .filter((r) => !cityKey || normalise(r.city) === cityKey)
+    .map((r) => ({ ...r, whatsapp: whatsappProblem(r) ? 'no' : 'yes' }))
+    // Leads WhatsApp cannot reach go last: they are kept, not worked on.
+    .sort((a, b) => (a.whatsapp === 'no') - (b.whatsapp === 'no'))
     .slice(0, Math.min(100, Math.max(1, Number(limit) || 20)))
 }
 
@@ -214,4 +271,104 @@ export function markDoNotContact(db, id, note, now = new Date()) {
     note ?? null,
   )
   return { marked: true, name: row.name }
+}
+
+// ---------------------------------------------------------------------------
+// Details for the demo: photos, favourites, features, highlights
+// ---------------------------------------------------------------------------
+
+/** Google's place-photo addresses, the only photos a demo may use. */
+const PLACE_PHOTO = /^https:\/\/lh\d\.googleusercontent\.com\/(gps-cs-s|p|gps-proxy)\/[A-Za-z0-9_\-/]+$/
+
+/**
+ * On an Arabic site, a note in brackets written in Latin letters ("(quiet,
+ * calm location repeatedly praised)") is the agent's translation for the
+ * owner, not text for the client's page, so it is dropped.
+ */
+const arabicOnly = (items, language) => {
+  const list = Array.isArray(items) ? items : items ? [items] : []
+  if (language !== 'ar') return list
+  return list.map((s) => String(s).replace(/\s*\(([^)]*)\)/g, (all, inner) => (/[A-Za-z]/.test(inner) && !/[؀-ۿ]/.test(inner) ? '' : all)))
+}
+
+/** Short lines only: a favourite is a dish or a drink, not a paragraph. */
+const cleanList = (items, { max, maxChars }) =>
+  [...new Set((Array.isArray(items) ? items : items ? [items] : []).map((s) => String(s).replace(/\s+/g, ' ').trim()))]
+    .filter((s) => s && s.length <= maxChars)
+    .slice(0, max)
+
+/**
+ * Saves what the demo shows beyond the basics, all of it seen on the
+ * business's own Maps listing (SRS 1.4: nothing invented):
+ *   photos      listing photo addresses (size suffix removed), up to 12
+ *   favourites  dishes or drinks the menu marks popular or reviewers praise, up to 8
+ *   features    amenities from the listing or reviews (dine-in, prayer room…), up to 10
+ *   highlights  short true facts from reviews, in the client's language, up to 4
+ *   hours       the weekly schedule, replacing a "right now" status saved earlier
+ * Replaces the details saved before, so a second visit can correct the first.
+ */
+export function saveLeadDetails(db, leadId, input) {
+  const lead = db.prepare('SELECT id, name, phone, language, do_not_contact FROM businesses WHERE id = ?').get(Number(leadId))
+  if (!lead) return { saved: false, reason: 'no lead with that id' }
+  if (lead.do_not_contact) return { saved: false, reason: `${lead.name} is marked do not contact` }
+  const reach = whatsappProblem(lead)
+  if (reach) return { saved: false, reason: reach }
+
+  const photos = cleanList(input?.photos, { max: 12, maxChars: 600 }).map((u) => u.replace(/=[^/]*$/, ''))
+  const rejected = photos.filter((u) => !PLACE_PHOTO.test(u))
+  if (rejected.length) {
+    return { saved: false, reason: 'photos must be Google Maps place photos (lh3.googleusercontent.com/gps-cs-s/…), from chrome_page_photos' }
+  }
+  const details = {
+    photos,
+    // A favourite is shown as a name, so a note in brackets ("(marked Popular
+    // on the menu)") is research, not something for the client's site.
+    favourites: cleanList(
+      (Array.isArray(input?.favourites) ? input.favourites : input?.favourites ? [input.favourites] : []).map((s) =>
+        String(s).replace(/\s*\([^)]*\)\s*/g, ' '),
+      ),
+      { max: 8, maxChars: 40 },
+    ),
+    features: cleanList(arabicOnly(input?.features, lead.language), { max: 10, maxChars: 40 }),
+    highlights: cleanList(arabicOnly(input?.highlights, lead.language), { max: 4, maxChars: 120 }),
+  }
+  // Praise is a fact only as "reviewers say so": a highlight with a praise
+  // word must say who says it ("disebut dalam 12 ulasan"), or it is left out.
+  const unbacked = details.highlights.filter((h) => praiseIn(h) && !REVIEW_BACKED.test(h))
+  if (unbacked.length) {
+    return {
+      saved: false,
+      reason:
+        `these highlights praise the business without saying who says so: ${unbacked.map((h) => `"${h}"`).join(', ')}. ` +
+        'Say how many reviews say it (for example "disebut dalam 12 ulasan"), or leave them out',
+    }
+  }
+  if (!details.photos.length && !details.favourites.length && !details.features.length && !details.highlights.length) {
+    return { saved: false, reason: 'nothing to save: give photos, favourites, features or highlights' }
+  }
+  db.prepare('UPDATE businesses SET details = ? WHERE id = ?').run(JSON.stringify(details), lead.id)
+  const hours = String(input?.hours ?? '').trim()
+  if (hours) db.prepare('UPDATE businesses SET hours = ? WHERE id = ?').run(hours.slice(0, 300), lead.id)
+  return {
+    saved: true,
+    name: lead.name,
+    counts: Object.fromEntries(Object.entries(details).map(([k, v]) => [k, v.length])),
+  }
+}
+
+/** The saved details, always with every list present. */
+export function leadDetails(lead) {
+  let parsed = {}
+  try {
+    parsed = JSON.parse(lead?.details ?? '{}') ?? {}
+  } catch {
+    parsed = {}
+  }
+  const list = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string') : [])
+  return {
+    photos: list(parsed.photos),
+    favourites: list(parsed.favourites),
+    features: list(parsed.features),
+    highlights: list(parsed.highlights),
+  }
 }

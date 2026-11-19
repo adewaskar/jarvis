@@ -68,25 +68,25 @@ test('4. one database handle per project, with a busy timeout', () => {
   assert.equal(a.prepare('PRAGMA busy_timeout').get().timeout, 5000)
 })
 
-test('5. two leads with the same name get separate demo folders', () => {
+test('5. two leads with the same name get separate demo folders', async () => {
   const dir = fresh()
   const db = openDatabase(dir)
-  saveLead(db, lead({ maps_url: 'https://maps.app.goo.gl/a', city: 'Bandung' }))
-  saveLead(db, lead({ maps_url: 'https://maps.app.goo.gl/b', city: 'Jakarta' }))
-  const one = buildDemo(db, dir, 1)
-  const two = buildDemo(db, dir, 2)
+  saveLead(db, lead({ maps_url: 'https://maps.app.goo.gl/a', city: 'Bandung', phone: '+62 812 1000 0001' }))
+  saveLead(db, lead({ maps_url: 'https://maps.app.goo.gl/b', city: 'Jakarta', phone: '+62 812 1000 0002' }))
+  const one = await buildDemo(db, dir, 1)
+  const two = await buildDemo(db, dir, 2)
   assert.notEqual(one.folder, two.folder)
   assert.match(one.folder, /warung-sari-rasa-1$/)
   assert.match(two.folder, /warung-sari-rasa-2$/)
 })
 
-test('6. rebuilding a demo never moves a lead back to demo built', () => {
+test('6. rebuilding a demo never moves a lead back to demo built', async () => {
   const dir = fresh()
   const db = openDatabase(dir)
   saveLead(db, lead())
-  buildDemo(db, dir, 1)
+  await buildDemo(db, dir, 1)
   db.prepare("INSERT INTO statuses (business_id, status, changed_at) VALUES (1, 'contacted', '2999-01-01 00:00')").run()
-  buildDemo(db, dir, 1)
+  await buildDemo(db, dir, 1)
   assert.deepEqual(pipelineSummary(db).byStatus, { contacted: 1 })
 })
 

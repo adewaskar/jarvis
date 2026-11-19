@@ -1,4 +1,5 @@
 import { stamp } from './clock.mjs'
+import { whatsappProblem } from './leads.mjs'
 
 /**
  * Outreach: first messages and replies, from draft to sent (SRS 4.4).
@@ -129,7 +130,7 @@ const leadById = (db, id) => db.prepare('SELECT * FROM businesses WHERE id = ?')
 
 const currentStatus = (db, id) =>
   db
-    .prepare('SELECT status FROM statuses WHERE business_id = ? ORDER BY changed_at DESC, id DESC LIMIT 1')
+    .prepare('SELECT status FROM statuses WHERE business_id = ? ORDER BY id DESC LIMIT 1')
     .get(id)?.status ?? 'new_lead'
 
 const publicDemoUrl = (db, id) =>
@@ -192,6 +193,8 @@ export function draftMessage(db, { lead_id: leadId, kind = 'first', text, englis
   const lead = leadById(db, leadId)
   if (!lead) return { drafted: false, reason: 'no lead with that id' }
   if (lead.do_not_contact) return { drafted: false, reason: `${lead.name} is marked do not contact` }
+  const reach = whatsappProblem(lead)
+  if (reach) return { drafted: false, reason: reach }
   const number = chatNumber(lead.phone, lead.language)
   if (number.problem) return { drafted: false, reason: number.problem }
   const wrongKind = kindProblem(db, lead, kind, now)

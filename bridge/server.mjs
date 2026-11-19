@@ -22,6 +22,8 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { memoryServer } from './memory.mjs'
+import { demoServerFor } from './demos-http.mjs'
+import { actSitesFrom } from './browser-scope.mjs'
 import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -279,6 +281,14 @@ const ACCOUNT_CONNECTORS = process.env.JARVIS_ACCOUNT_CONNECTORS === '1'
  */
 const PROJECT_WRITES = process.env.JARVIS_PROJECT_WRITES !== '0'
 
+/**
+ * Sites where JARVIS may click and type in Chrome without full writes: the
+ * site builders it makes demos with, and Google search (browser-scope.mjs).
+ * JARVIS_BROWSER_ACT_SITES overrides the list; "none" turns it off. WhatsApp
+ * and payment pages are refused whatever this says.
+ */
+const ACT_SITES = actSitesFrom(process.env.JARVIS_BROWSER_ACT_SITES)
+
 const decideTool = (name) => decidePolicy(name, ALLOW_WRITES, { projectWrites: PROJECT_WRITES })
 
 /**
@@ -306,6 +316,7 @@ const PROJECT_DIR = projectDir()
 const PROJECT_RULES = loadProjectRules(PROJECT_DIR)
 const { agents: PROJECT_AGENTS, skipped: SKIPPED_AGENTS } = loadAgents(PROJECT_DIR)
 const HAS_AGENTS = Object.keys(PROJECT_AGENTS).length > 0
+const serveDemo = demoServerFor(PROJECT_DIR)
 
 const TOOL_ROOTS = fileRoots({
   workspace: WORKSPACE,
@@ -477,6 +488,24 @@ browser or a web page:
 - Before anything that sends, buys, deletes or posts, say in one sentence what
   you are about to do. After it, say what happened.
 - If the browser is unreachable, say so once and carry on without it.
+- Clicking and typing work only on the allowed sites (the site builders and Google
+  search). WhatsApp and payment pages are refused by the bridge: in WhatsApp the
+  owner presses Send. Never sign in, type a password, buy credits or a plan, or
+  publish a demo publicly without the owner's yes to that exact action.
+- To publish a demo from our own builder: \`publish_plan\` runs the checks and gives
+  the Netlify command. Tell the owner which demo and which address, and wait for
+  their yes; the owner runs the command. Then record the *.netlify.app address
+  they give you with \`record_demo_link\` (builder static, public true).
+- The daily run: when the owner says "start the day" (or "do today's work"), call
+  \`daily_plan\` and do its steps in order, each by its helper agent, one at a time,
+  in the foreground, telling the owner in a few words as each starts and ends. Give
+  each helper the exact number and leads from the plan ("save at most 1 new lead,
+  then stop"); the daily cap on new leads saves the owner's usage. If a
+  step fails or a helper stops (sign-in, credits, Chrome not reachable), say so and
+  go on with the next. Use our own builder for demos in the daily run; Lovable only
+  when the owner asks for it. End with ONE short list: each draft in its original
+  language with the English, the demos that need the owner's yes to publish, and
+  the open flags. Nothing is sent or published in the run.
 
 `
 const PROMPT_EYES = `Your eyes:
@@ -857,6 +886,16 @@ const handleRequest = async (req, res) => {
     }
   }
 
+  // The project's demo websites (demos/<folder>/<page>), so JARVIS can show a
+  // demo on a blade for the owner to review. Read-only, inside demos/ only,
+  // and served with a policy that runs no script at all: a demo is HTML and
+  // CSS, and this is the origin allowed to open the agent socket.
+  if (req.method === 'GET' && req.url?.startsWith('/demo/')) {
+    const served = await serveDemo(req.url)
+    res.writeHead(served.status, { ...cors, ...served.headers })
+    return res.end(served.body)
+  }
+
   // Remote images, fetched here so the page never talks to the wider web. The
   // renderer rewrites every http(s) <img src> in a panel to this endpoint.
   if (req.method === 'GET' && req.url?.startsWith('/img?')) {
@@ -1175,7 +1214,13 @@ for (const skipped of SKIPPED_AGENTS) console.warn(`[jarvis] agent file skipped:
 if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   console.log(
     ok
-      ? `[jarvis] browser control ready${ALLOW_WRITES ? '' : ' (reading only — clicking and typing need JARVIS_ALLOW_WRITES=1)'}`
+      ? `[jarvis] browser control ready${
+          ALLOW_WRITES
+            ? ''
+            : ACT_SITES.length
+              ? ` (clicking and typing on: ${ACT_SITES.join(', ')}; never WhatsApp or payment pages)`
+              : ' (reading only — clicking and typing need JARVIS_ALLOW_WRITES=1)'
+        }`
       : '[jarvis] browser control unavailable — open Chrome with the Claude extension enabled',
   )
 })
@@ -1339,7 +1384,14 @@ wss.on('connection', (socket) => {
    */
   const SETTLE_CAP_MS = 400
 
-  const announceTool = (id, name) => {
+  /**
+   * Which helper agent each Agent call started (tool_use id → subagent
+   * type), so a call made inside it is shown as "Site Maker: clicking".
+   */
+  const agentCalls = new Map()
+  const agentOf = (parentId) => (parentId ? agentCalls.get(parentId) ?? null : null)
+
+  const announceTool = (id, name, agent = null) => {
     if (!name || (id && seenTools.has(id))) return
     if (id) seenTools.add(id)
     // The display tool isn't work being done, it's the HUD drawing itself —
@@ -1350,15 +1402,16 @@ wss.on('connection', (socket) => {
     // interface is the interface talking about itself, not work being done for
     // the user, and the badge would be describing the very thing they can see.
     if (name.startsWith('mcp__jarvis_ui__')) return
-    if (decideTool(name)) return sendTurn({ type: 'tool', name })
-    if (id) heldTools.set(id, name)
+    const frame = agent ? { type: 'tool', name, agent } : { type: 'tool', name }
+    if (decideTool(name)) return sendTurn(frame)
+    if (id) heldTools.set(id, frame)
   }
 
   const settleTool = (id, failed) => {
-    const name = heldTools.get(id)
-    if (name === undefined) return
+    const frame = heldTools.get(id)
+    if (frame === undefined) return
     heldTools.delete(id)
-    if (!failed) sendTurn({ type: 'tool', name })
+    if (!failed) sendTurn(frame)
   }
 
   const session = query({
@@ -1387,12 +1440,12 @@ wss.on('connection', (socket) => {
         // the write gate is read once, at the same point as everything else.
         ...(DISABLED.has('browser')
           ? {}
-          : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
+          : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites: ACT_SITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
         // The work log and leads database (memory.mjs). Always on: without it
         // JARVIS forgets everything when the socket closes.
-        jarvis_memory: memoryServer(PROJECT_DIR),
+        jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
       },
       // The project's subagents from .claude/agents (project.mjs).
       ...(HAS_AGENTS ? { agents: PROJECT_AGENTS } : {}),
@@ -1513,7 +1566,7 @@ wss.on('connection', (socket) => {
               ev?.type === 'content_block_start' &&
               ev.content_block?.type === 'tool_use'
             ) {
-              announceTool(ev.content_block.id, ev.content_block.name)
+              announceTool(ev.content_block.id, ev.content_block.name, agentOf(msg.parent_tool_use_id))
             }
             break
           }
@@ -1523,7 +1576,10 @@ wss.on('connection', (socket) => {
             // than partial events. Deduped against the stream_event path.
             for (const block of msg.content ?? msg.message?.content ?? []) {
               if (block.type === 'tool_use') {
-                announceTool(block.id, block.name)
+                if ((block.name === 'Agent' || block.name === 'Task') && block.input?.subagent_type) {
+                  agentCalls.set(block.id, String(block.input.subagent_type))
+                }
+                announceTool(block.id, block.name, agentOf(msg.parent_tool_use_id))
               }
             }
             break

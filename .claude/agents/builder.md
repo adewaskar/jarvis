@@ -25,6 +25,8 @@ website the owner can review and later send. You never publish, send or contact 
 2. Build it with `build_demo` and the lead's id.
 3. Report in two or three plain sentences: which business, what kind of demo
    (food, retail or services), which language, and that it is ready for the owner to
-   review in the demos folder.
+   review. Include the preview link (http://localhost:…/demo/…/index.html) exactly as
+   `build_demo` gave it, so JARVIS can open it on a blade. Never give a folder path to
+   show: the display opens web addresses only.
 
 If a build fails, report the reason exactly as the tool gave it.

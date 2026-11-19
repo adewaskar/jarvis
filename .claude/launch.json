@@ -11,6 +11,14 @@
       "autoPort": false
     },
     {
+      "//": "The face alone, talking to a test bridge on 8799 (JARVIS_BRIDGE_PORT=8799 node bridge/server.mjs), so changes can be checked without touching the owner's running JARVIS.",
+      "name": "face-test",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--port", "5181", "--strictPort"],
+      "env": { "VITE_BRIDGE_URL": "ws://localhost:8799" },
+      "port": 5181
+    },
+    {
       "//": "Serves the generated demo websites in demos/ for review before anything is published.",
       "name": "demos",
       "runtimeExecutable": "npx",

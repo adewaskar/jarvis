@@ -37,8 +37,13 @@ Anything not in the SRS scope is out of scope until the owner adds it there.
 
 ## 4. The websites
 
-- Demos are static sites only (HTML, CSS, JavaScript): no database, backend or login.
+- Demos are made in a site builder (Lovable by default; Bolt or v0 if the owner says so),
+  always from the code-written `site_brief`, never from instructions an agent writes itself.
+  Our own builder (`build_demo`) is the fallback when no site builder is available.
+- Demos are front-end only: no database, backend, login or integrations (Supabase, GitHub).
   Contact through WhatsApp and phone buttons, location through a map embed.
+- In a site builder, agents never sign in, buy credits or plans, or publish without the
+  owner's yes to that exact action.
 - Use only the business's real public details. Never invent reviews, prices or claims.
 - Demos go on a free host. Domains and paid hosting are bought by the owner, only after a
   client accepts.

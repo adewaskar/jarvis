@@ -1,6 +1,7 @@
 import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
+import { stepLabel } from './steps'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -22,6 +23,8 @@ type Frame = {
   type?: string
   delta?: string
   name?: string
+  /** On a tool frame: the helper agent that made the call, if any. */
+  agent?: string
   text?: string
   message?: string
   panel?: Panel
@@ -437,7 +440,7 @@ export async function ask(
           case 'tool':
             if (!msg.name) break
             tools.push(msg.name)
-            handlers.onTool(prettyToolName(msg.name))
+            handlers.onTool(stepLabel(msg.name, msg.agent) ?? prettyToolName(msg.name), prettyToolName(msg.name))
             break
 
           case 'done':
