@@ -8,13 +8,14 @@
  * text filled in, and the owner presses Send in WhatsApp; "I sent it" only
  * records that they did.
  */
-import { DEFAULT_DAILY_LIMIT, confirmSent, discardDraft, firstMessagesToday, listDrafts, openDraft } from './outreach.mjs'
+import { confirmSent, discardDraft, firstMessagesToday, listDrafts, openDraft } from './outreach.mjs'
 import { listFlags } from './inbox.mjs'
 import { dailyPlan } from './daily.mjs'
 import { publishPlan } from './publish.mjs'
+import { dailyFirstMessageLimit } from './settings.mjs'
 
 /** What the approval screen shows. */
-export function approvalsState(db, projectDir, { now = new Date(), dailyLimit = DEFAULT_DAILY_LIMIT } = {}) {
+export function approvalsState(db, projectDir, { now = new Date(), dailyLimit = dailyFirstMessageLimit() } = {}) {
   const drafts = listDrafts(db).map((d) => ({
     id: d.id,
     leadId: d.lead_id,
@@ -43,7 +44,7 @@ export function approvalsState(db, projectDir, { now = new Date(), dailyLimit = 
  *   sent     → { ok }: the owner says they pressed Send
  *   discard  → { ok }
  */
-export function approvalAction(db, { op, id }, { now = new Date(), dailyLimit = DEFAULT_DAILY_LIMIT } = {}) {
+export function approvalAction(db, { op, id }, { now = new Date(), dailyLimit = dailyFirstMessageLimit() } = {}) {
   const draftId = Number(id)
   if (!Number.isInteger(draftId) || draftId <= 0) return { ok: false, reason: 'no draft with that id' }
   if (op === 'open') {

@@ -8,6 +8,7 @@ import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { actionProblem, isMapsPlace, labelProblem, newTabId, tabUrl, textOf, typedProblem } from './browser-scope.mjs'
+import { reportRefusal } from './refusals.mjs'
 
 /**
  * JARVIS's hands on your actual browser.
@@ -920,6 +921,7 @@ export function chromeServer({ allowWrites, actSites = [] }) {
    */
   const refuse = (why, url) => {
     console.log(`[jarvis] browser action refused on ${url ?? 'unknown page'}: ${why}`)
+    reportRefusal({ source: 'browser', what: why, url })
     return { isError: true, content: [{ type: 'text', text: `Not done: ${why}.` }] }
   }
 

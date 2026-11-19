@@ -26,6 +26,17 @@ import { approvalAction, approvalsState } from './approvals.mjs'
 import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
 import { createJobRunner, jobsServer } from './jobs.mjs'
 import { saveExchange } from './conversations.mjs'
+import { onRefusal, recentRefusals, reportRefusal } from './refusals.mjs'
+import {
+  HARD_DAILY_FIRST_MESSAGES,
+  HELPER_MODELS,
+  MAIN_MODELS,
+  actSitesNow,
+  agentsNow,
+  currentSettings,
+  updateSettings,
+  useSettingsFile,
+} from './settings.mjs'
 import { stepLabel } from '../src/lib/steps.ts'
 import { demoServerFor } from './demos-http.mjs'
 import { actSitesFrom } from './browser-scope.mjs'
@@ -320,6 +331,8 @@ mkdirSync(WORKSPACE, { recursive: true })
  * are loaded by hand rather than through settingSources.
  */
 const PROJECT_DIR = projectDir()
+// The owner's settings screen saves here (settings.mjs), beside the leads.
+useSettingsFile(join(PROJECT_DIR, 'data', 'settings.json'))
 const PROJECT_RULES = loadProjectRules(PROJECT_DIR)
 const { agents: PROJECT_AGENTS, skipped: SKIPPED_AGENTS } = loadAgents(PROJECT_DIR)
 const HAS_AGENTS = Object.keys(PROJECT_AGENTS).length > 0
@@ -360,6 +373,7 @@ const enforcePolicy = async (input) => {
   }
   if (!reason) return {}
   console.log(`[jarvis] tool ${input.tool_name} -> deny (policy)`)
+  reportRefusal({ source: 'policy', what: reason, tool: input.tool_name, url: input.tool_input?.url })
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -577,28 +591,31 @@ Sending to clients — the owner sends, never you:
 - Anything flagged for the owner (\`list_flags\`) is theirs to decide. Never answer a
   price question or promise anything beyond a static website yourself.`
 
-const PROMPT_AGENTS = HAS_AGENTS
-  ? `
+/** The helpers JARVIS is told about: only the ones switched on in the settings. */
+const promptAgents = (agents) => {
+  const list = Object.entries(agents)
+  if (!list.length) return ''
+  return `
 
 Your agents:
 - Specialist agents do the project's work, each with one job. Hand a request to
   the matching agent with the Agent tool rather than doing that job yourself.
-- Available: ${Object.entries(PROJECT_AGENTS)
-      .map(([name, a]) => `${name} (${a.description})`)
-      .join('; ')}.`
-  : ''
+- Available: ${list.map(([name, a]) => `${name} (${a.description})`).join('; ')}.`
+}
 
-const SYSTEM_PROMPT = [
-  PROMPT_CORE,
-  PROMPT_BLADES,
-  DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
-  DISABLED.has('browser') ? '' : PROMPT_BROWSER,
-  DISABLED.has('camera') ? '' : PROMPT_EYES,
-  PROMPT_TOOLS,
-  PROMPT_MEMORY,
-  PROMPT_AGENTS,
-  projectPrompt(PROJECT_RULES),
-].join('')
+/** Built per conversation, because the owner can switch helpers off in the settings. */
+const systemPrompt = (agents) =>
+  [
+    PROMPT_CORE,
+    PROMPT_BLADES,
+    DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
+    DISABLED.has('browser') ? '' : PROMPT_BROWSER,
+    DISABLED.has('camera') ? '' : PROMPT_EYES,
+    PROMPT_TOOLS,
+    PROMPT_MEMORY,
+    promptAgents(agents),
+    projectPrompt(PROJECT_RULES),
+  ].join('')
 
 /**
  * ElevenLabs credentials, borrowed from the MCP server config.
@@ -834,6 +851,7 @@ const handleRequest = async (req, res) => {
   const origin = req.headers.origin
   if (origin && !originAllowed(origin)) {
     console.warn(`[jarvis] refused http request from origin ${origin}`)
+    reportRefusal({ source: 'web', what: 'a web page tried to reach the bridge', url: origin })
     res.writeHead(403, { vary: 'origin' })
     return res.end('forbidden')
   }
@@ -1271,16 +1289,23 @@ const broadcastJob = (job) => {
     console.log(`[jarvis] job ${job.id} ${job.status}: ${job.title}${job.cost ? ` (${money(job.cost)})` : ''}`)
   }
 }
+// Every safety refusal goes to every open face as it happens (refusals.mjs).
+onRefusal((refusal) => {
+  const frame = JSON.stringify({ type: 'refusal', refusal })
+  for (const s of faces) if (s.readyState === s.OPEN) s.send(frame)
+})
+
 const JOBS = HAS_AGENTS
   ? createJobRunner({
       database: () => sharedDatabase(PROJECT_DIR),
-      agents: PROJECT_AGENTS,
+      // Read when each job starts: the helpers on, with their models (settings).
+      agents: () => agentsNow(PROJECT_AGENTS),
       rules: projectPrompt(PROJECT_RULES),
       runQuery: (prompt, options) => query({ prompt, options }),
       servers: (agent, tools) => ({
         jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
         ...(!DISABLED.has('browser') && tools.some((t) => t.startsWith('mcp__jarvis_chrome__'))
-          ? { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites: ACT_SITES }) }
+          ? { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites: actSitesNow(ACT_SITES) }) }
           : {}),
       }),
       policyHook: enforcePolicy,
@@ -1297,6 +1322,7 @@ wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
   faces.add(socket)
   if (JOBS) socket.send(JSON.stringify({ type: 'jobs', jobs: JOBS.list(5) }))
+  socket.send(JSON.stringify({ type: 'refusals', refusals: recentRefusals(10) }))
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.
@@ -1513,6 +1539,17 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn(frame)
   }
 
+  // The owner's settings as they are now (settings.mjs): helpers on, their
+  // models, the main model and the sites JARVIS may act on.
+  const settings = currentSettings()
+  const agents = agentsNow(PROJECT_AGENTS)
+  const hasAgents = Object.keys(agents).length > 0
+  const mainModel = settings.mainModel ?? MODEL
+  const actSites = actSitesNow(ACT_SITES)
+  console.log(
+    `[jarvis] session: ${mainModel}${settings.helpersOff.length ? ` · helpers off: ${settings.helpersOff.join(', ')}` : ''}`,
+  )
+
   const session = query({
     prompt: userMessages(),
     options: {
@@ -1539,22 +1576,22 @@ wss.on('connection', (socket) => {
         // the write gate is read once, at the same point as everything else.
         ...(DISABLED.has('browser')
           ? {}
-          : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites: ACT_SITES }) }),
+          : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
         // The work log and leads database (memory.mjs). Always on: without it
         // JARVIS forgets everything when the socket closes.
         jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
         // Background jobs, on the bridge-wide runner above.
-        ...(JOBS ? { jarvis_jobs: jobsServer(JOBS, { agentNames: Object.keys(PROJECT_AGENTS) }) } : {}),
+        ...(JOBS && hasAgents ? { jarvis_jobs: jobsServer(JOBS, { agentNames: Object.keys(agents) }) } : {}),
       },
       // The project's subagents from .claude/agents (project.mjs).
-      ...(HAS_AGENTS ? { agents: PROJECT_AGENTS } : {}),
+      ...(hasAgents ? { agents } : {}),
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: systemPrompt(agents),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1562,7 +1599,7 @@ wss.on('connection', (socket) => {
       cwd: WORKSPACE,
       // Only the built-ins JARVIS uses. Everything else is not merely denied
       // but absent from the model's context. See builtinTools in policy.mjs.
-      tools: builtinTools(ALLOW_WRITES, { subagents: HAS_AGENTS }),
+      tools: builtinTools(ALLOW_WRITES, { subagents: hasAgents }),
       hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
       // No filesystem settings at all. Left to its default the SDK loads
       // ~/.claude/settings.json and settings.local.json exactly as the CLI
@@ -1586,7 +1623,7 @@ wss.on('connection', (socket) => {
       // Normally your own `/model` preference would decide, but that lives in
       // the settings files `settingSources: []` deliberately stops loading, so
       // without this line nothing in the project has a say at all.
-      model: MODEL,
+      model: mainModel,
       effort: EFFORT,
       maxTurns: 24,
       // Nothing resumes a JARVIS session — every socket starts a new one — so
@@ -1618,6 +1655,7 @@ wss.on('connection', (socket) => {
       canUseTool: async (toolName) => {
         const ok = decideTool(toolName)
         console.log(`[jarvis] tool ${toolName} -> ${ok ? 'allow' : 'deny'}`)
+        if (!ok) reportRefusal({ source: 'policy', what: 'needs write access, which is off', tool: toolName })
         return ok
           ? { behavior: 'allow' }
           : {
@@ -1837,6 +1875,30 @@ wss.on('connection', (socket) => {
     // pressed in the face (this socket accepts only JARVIS's own pages), never
     // from the agent, and none of them sends anything: "open" returns the
     // WhatsApp link for the owner to press Send in.
+    // The settings screen: read, or save a change. Like the approval screen,
+    // only from the face (this socket accepts only JARVIS's own pages).
+    if (msg.type === 'settings') {
+      const rid = typeof msg.rid === 'string' ? msg.rid.slice(0, 64) : null
+      const names = Object.keys(PROJECT_AGENTS)
+      const result = msg.set ? updateSettings(msg.set, names) : null
+      if (result?.saved) console.log(`[jarvis] settings changed: ${Object.keys(msg.set).join(', ')}`)
+      send({
+        type: 'settings',
+        rid,
+        result: result && { saved: result.saved, reason: result.reason ?? null },
+        settings: currentSettings(),
+        options: {
+          defaultMainModel: MODEL,
+          mainModels: MAIN_MODELS,
+          helperModels: HELPER_MODELS,
+          helpers: Object.fromEntries(Object.entries(PROJECT_AGENTS).map(([n, a]) => [n, { model: a.model ?? 'sonnet', description: a.description }])),
+          defaultActSites: ACT_SITES,
+          hardDailyFirstMessages: HARD_DAILY_FIRST_MESSAGES,
+        },
+        refusals: recentRefusals(20),
+      })
+    }
+
     if (msg.type === 'approvals' || msg.type === 'approval') {
       const rid = typeof msg.rid === 'string' ? msg.rid.slice(0, 64) : null
       try {

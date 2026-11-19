@@ -18,6 +18,7 @@
  * bridge stopped is marked interrupted, never reported as done.
  */
 import { stamp } from './clock.mjs'
+import { reportRefusal } from './refusals.mjs'
 import { dailyPlan, dailyPlanText } from './daily.mjs'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
@@ -85,6 +86,8 @@ export function dailyStepTask(step) {
  */
 export function createJobRunner({ database, agents, rules, runQuery, servers, policyHook, broadcast = () => {}, describe = () => null, baseOptions = {} }) {
   const db = () => database()
+  // The helpers as they are now: a function when the owner's settings decide them.
+  const agentsOf = () => (typeof agents === 'function' ? agents() : agents)
   const queue = []
   let running = null // { id, stop: () => void, cancelled: boolean }
 
@@ -100,12 +103,14 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
 
   /** One helper's run for a job: returns { report, cost }. */
   const runHelper = async (job, agentName, task, onStep) => {
-    const def = agents[agentName]
+    const def = agentsOf()[agentName]
+    if (!def) throw new Error(`the ${agentName} helper is switched off in the settings`)
     const allowed = new Set(def.tools ?? [])
     const builtins = [...allowed].filter((t) => !t.startsWith('mcp__'))
     // The same safety hook as everywhere, plus: only this helper's own tools.
     const hook = async (input) => {
       if (!allowed.has(input.tool_name)) {
+        reportRefusal({ source: 'helper', what: `not one of the ${agentName} helper's tools`, tool: input.tool_name, agent: agentName })
         return {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
@@ -215,7 +220,7 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
      * driving it at once would act in each other's tabs.
      */
     start({ kind = 'helper', agent, title, task }) {
-      if (kind === 'helper' && !agents[agent]) return { started: false, reason: `there is no helper called ${agent}` }
+      if (kind === 'helper' && !agentsOf()[agent]) return { started: false, reason: `there is no helper called ${agent}, or it is switched off in the settings` }
       if (kind === 'helper' && !String(task ?? '').trim()) return { started: false, reason: 'say what the helper should do' }
       const label = String(title ?? '').trim() || (kind === 'daily' ? 'Daily run' : `${agent}: ${String(task).slice(0, 60)}`)
       const r = db()

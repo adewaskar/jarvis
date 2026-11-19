@@ -6,7 +6,15 @@ import { useStore } from '../store'
  * or anything hard to say (a phone number, a Netlify address, a client's
  * Arabic reply). Enter sends; "/" from anywhere puts the cursor here.
  */
-export function TypeBox({ onSend, onApprovals }: { onSend: (text: string) => void; onApprovals?: () => void }) {
+export function TypeBox({
+  onSend,
+  onApprovals,
+  onSettings,
+}: {
+  onSend: (text: string) => void
+  onApprovals?: () => void
+  onSettings?: () => void
+}) {
   const phase = useStore((s) => s.phase)
   const [text, setText] = useState('')
   const box = useRef<HTMLInputElement>(null)
@@ -62,6 +70,11 @@ export function TypeBox({ onSend, onApprovals }: { onSend: (text: string) => voi
       {onApprovals && (
         <button type="button" className="approvals-open" onClick={onApprovals}>
           Approvals
+        </button>
+      )}
+      {onSettings && (
+        <button type="button" className="approvals-open" onClick={onSettings} aria-label="Settings">
+          Settings
         </button>
       )}
     </form>

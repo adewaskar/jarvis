@@ -2057,3 +2057,58 @@ kbd {
   .job-running .job-title::before { animation: job-pulse 1.6s ease-in-out infinite; }
 }
 @keyframes job-pulse { 50% { opacity: 0.35; } }
+
+/* Settings screen (Settings): the same sheet as the approval screen. */
+.setting { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 4px 14px; align-items: center; margin: 10px 0; }
+.setting > small { grid-column: 2; color: #9fb8c0; font-size: 12px; }
+.setting input[type='number'], .setting select, .site-add input {
+  background: #020a10;
+  border: 1px solid color-mix(in srgb, var(--interface) 35%, transparent);
+  border-radius: 6px;
+  color: #e6f4f8;
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 8px;
+  max-width: 260px;
+}
+.setting input[type='number'] { width: 90px; }
+.setting.helper { grid-template-columns: minmax(0, 220px) minmax(0, 260px); }
+.helper-on { display: flex; gap: 8px; align-items: center; }
+.sites { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.sites li { display: flex; align-items: center; gap: 4px; border: 1px solid color-mix(in srgb, var(--interface) 25%, transparent); border-radius: 6px; padding: 2px 4px 2px 8px; }
+.sites code { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #cfe6ec; }
+.site-add { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.refusal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.refusal-list li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; font-size: 13px; }
+.refusal-list small { color: #9fb8c0; margin-left: 6px; font-family: 'JetBrains Mono', monospace; }
+.refusal-time { color: #9fb8c0; font-family: 'JetBrains Mono', monospace; font-size: 12px; }
+@media (max-width: 640px) {
+  .setting, .setting.helper { grid-template-columns: minmax(0, 1fr); }
+  .setting > small { grid-column: 1; }
+}
+
+/* Safety refusals as they happen (RefusalToast): top left, under the name,
+   clear of the conversation and the text box. */
+.refusals-toast {
+  position: fixed;
+  left: 16px;
+  top: calc(104px + env(safe-area-inset-top, 0px));
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(440px, calc(100vw - 32px));
+}
+.refusals-toast p {
+  margin: 0;
+  padding: 8px 12px;
+  background: #1a0f0a;
+  border: 1px solid #b8743f;
+  border-radius: 6px;
+  color: #ffd9b8;
+  font-size: 13px;
+  line-height: 1.4;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.refusals-toast strong { color: #ffb37a; font-weight: 600; }

@@ -8,9 +8,10 @@
  */
 import { stamp } from './clock.mjs'
 import { leadDetails, listLeads } from './leads.mjs'
-import { DEFAULT_DAILY_LIMIT, firstMessagesToday, listDrafts } from './outreach.mjs'
+import { firstMessagesToday, listDrafts } from './outreach.mjs'
 import { followUpsDue, listFlags } from './inbox.mjs'
 import { helperAverages, money, usageOn } from './usage.mjs'
+import { dailyFirstMessageLimit, newLeadsPerDay } from './settings.mjs'
 
 /** New leads looked for in one day at most: each costs a Maps visit and usage. */
 export const MAX_NEW_LEADS_PER_DAY = 5
@@ -27,7 +28,7 @@ const BEFORE_CONTACT = new Set(['new_lead', 'demo_built'])
  *   skipped: Array<{ id: number, name: string, why: string }>,
  * }}
  */
-export function dailyPlan(db, { now = new Date(), dailyLimit = DEFAULT_DAILY_LIMIT } = {}) {
+export function dailyPlan(db, { now = new Date(), dailyLimit = dailyFirstMessageLimit() } = {}) {
   const date = stamp(now).slice(0, 10)
   const sent = firstMessagesToday(db, now)
   const left = Math.max(0, dailyLimit - sent)
@@ -68,7 +69,7 @@ export function dailyPlan(db, { now = new Date(), dailyLimit = DEFAULT_DAILY_LIM
   // The daily cap counts leads already found today, so a second run the same
   // day does not search again from zero.
   const foundToday = db.prepare('SELECT COUNT(*) AS n FROM businesses WHERE found_at LIKE ?').get(`${date}%`).n
-  const findCount = Math.max(0, Math.min(MAX_NEW_LEADS_PER_DAY - foundToday, left - inFunnel))
+  const findCount = Math.max(0, Math.min(newLeadsPerDay() - foundToday, left - inFunnel))
   const lastSearch = db.prepare('SELECT source_search FROM businesses WHERE source_search IS NOT NULL ORDER BY id DESC LIMIT 1').get()?.source_search ?? null
 
   const contacted = leads.some((l) => !BEFORE_CONTACT.has(l.status))

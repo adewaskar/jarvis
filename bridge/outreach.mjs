@@ -1,5 +1,6 @@
 import { stamp } from './clock.mjs'
 import { whatsappProblem } from './leads.mjs'
+import { dailyFirstMessageLimit } from './settings.mjs'
 import { greetingFor, lateNote, localTime, zoneFor } from './sendtime.mjs'
 
 /**
@@ -237,7 +238,7 @@ export function draftMessage(db, { lead_id: leadId, kind = 'first', text, englis
  * again here, because time passes between drafting and opening: the client may
  * have said STOP, or today's limit may have been reached.
  */
-export function openDraft(db, draftId, { now = new Date(), dailyLimit = DEFAULT_DAILY_LIMIT } = {}) {
+export function openDraft(db, draftId, { now = new Date(), dailyLimit = dailyFirstMessageLimit() } = {}) {
   const draft = db.prepare('SELECT * FROM drafts WHERE id = ?').get(Number(draftId))
   if (!draft) return { opened: false, reason: 'no draft with that id' }
   if (draft.status === 'sent' || draft.status === 'discarded') {

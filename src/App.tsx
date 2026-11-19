@@ -33,6 +33,8 @@ import { startAnalyser, micLevel } from './lib/audio'
 import { watchJobs } from './lib/bridge'
 import { TypeBox } from './ui/TypeBox'
 import { Approvals } from './ui/Approvals'
+import { Settings } from './ui/Settings'
+import { RefusalToast } from './ui/RefusalToast'
 import { probeCapabilities } from './lib/capabilities'
 import { env } from './config'
 
@@ -79,6 +81,8 @@ export default function App() {
   // text box or the A key.
   const [approvalsOpen, setApprovalsOpen] = useState(false)
   const closeApprovals = useCallback(() => setApprovalsOpen(false), [])
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const history = useRef<Msg[]>([])
   const speaker = useRef<ReturnType<typeof createSpeaker> | null>(null)
   const voice = useRef<Voice | null>(null)
@@ -772,8 +776,10 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
-      <TypeBox onSend={onTyped} onApprovals={() => setApprovalsOpen(true)} />
+      <TypeBox onSend={onTyped} onApprovals={() => setApprovalsOpen(true)} onSettings={() => setSettingsOpen(true)} />
       <Approvals open={approvalsOpen} onClose={closeApprovals} />
+      <Settings open={settingsOpen} onClose={closeSettings} />
+      <RefusalToast />
       <Ignition onStart={() => void powerOn()} />
     </>
   )

@@ -175,6 +175,64 @@ export function watchUsage(fn: (u: UsageUpdate) => void) {
   onUsage = fn
 }
 
+// ---- Settings and safety refusals (bridge/settings.mjs, refusals.mjs) -------
+
+export type Refusal = {
+  id: number
+  at: string
+  source: 'browser' | 'policy' | 'helper' | 'web'
+  what: string
+  tool: string | null
+  where: string | null
+  agent: string | null
+}
+export type Settings = {
+  dailyFirstMessages: number
+  newLeadsPerDay: number
+  mainModel: string | null
+  helperModels: Record<string, string>
+  helpersOff: string[]
+  actSites: string[] | null
+}
+export type SettingsReply = {
+  settings: Settings
+  result: { saved: boolean; reason: string | null } | null
+  options: {
+    defaultMainModel: string
+    mainModels: string[]
+    helperModels: string[]
+    helpers: Record<string, { model: string; description: string }>
+    defaultActSites: string[]
+    hardDailyFirstMessages: number
+  }
+  refusals: Refusal[]
+}
+
+const settingsWaiters = new Map<string, (r: SettingsReply) => void>()
+/** Read the settings, or save a change to them. */
+export async function settingsCall(set?: Partial<Settings>): Promise<SettingsReply> {
+  const ws = await connect()
+  const rid = `s${Date.now()}${Math.random().toString(36).slice(2, 8)}`
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      settingsWaiters.delete(rid)
+      reject(new Error('The bridge did not answer.'))
+    }, 10_000)
+    settingsWaiters.set(rid, (r) => {
+      clearTimeout(timer)
+      resolve(r)
+    })
+    ws.send(JSON.stringify({ type: 'settings', rid, ...(set ? { set } : {}) }))
+  })
+}
+
+const refusalListeners = new Set<(r: Refusal) => void>()
+/** Each safety refusal, as it happens. */
+export function watchRefusals(fn: (r: Refusal) => void): () => void {
+  refusalListeners.add(fn)
+  return () => refusalListeners.delete(fn)
+}
+
 // ---- Background jobs (bridge/jobs.mjs) --------------------------------------
 
 export type Job = {
@@ -277,6 +335,16 @@ function dispatch(ws: WebSocket) {
       const today = (msg as { usageToday?: UsageToday | null }).usageToday
       if (today) onUsage?.({ today })
       firstReady.resolve()
+    } else if (msg.type === 'settings') {
+      const rid = (msg as { rid?: string }).rid
+      const done = rid ? settingsWaiters.get(rid) : undefined
+      if (rid && done) {
+        settingsWaiters.delete(rid)
+        done(msg as unknown as SettingsReply)
+      }
+    } else if (msg.type === 'refusal') {
+      const r = (msg as { refusal?: Refusal }).refusal
+      if (r) for (const fn of refusalListeners) fn(r)
     } else if (msg.type === 'jobs') {
       takeJobs(((msg as { jobs?: Job[] }).jobs ?? []) as Job[], null)
     } else if (msg.type === 'job') {
