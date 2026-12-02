@@ -44,10 +44,11 @@ test('3. billing in the query or fragment is refused; owner-only buttons are ref
     assert.match(actionProblem(url, sites), /billing, upgrade or checkout/, url)
   }
   assert.equal(actionProblem('https://lovable.dev/projects/abc?view=preview', sites), null)
-  for (const label of ['button "Upgrade to Pro"', 'button "Buy more credits"', 'button "Publish"', 'button "Sign in with Google"', 'button "Connect Supabase"', 'button "Pay now"', 'button "Share"']) {
+  for (const label of ['button "Upgrade to Pro"', 'button "Buy more credits"', 'button "Publish"', 'button "Sign in with Google"', 'button "Connect Supabase"', 'button "Pay now"', 'button "Share"', 'button "Send message"']) {
     assert.notEqual(labelProblem(label), null, label)
   }
-  for (const label of ['textbox "Ask Lovable to create a web app"', 'button "Send message"', 'link "Display settings"', 'button "Preview"']) {
+  // Send is owner-only now; the Site Maker sends with the Return key.
+  for (const label of ['textbox "Ask Lovable to create a web app"', 'link "Display settings"', 'button "Preview"']) {
     assert.equal(labelProblem(label), null, label)
   }
   assert.match(chrome, /click by ref \(from chrome_read_page or chrome_find\), never by coordinates/)

@@ -24,15 +24,17 @@ console.log('JARVIS preflight — checking your machine (nothing is changed)');
 console.log('------------------------------------------------------------');
 
 // --- Node version --------------------------------------------------------
+// 22.5 is the first Node with node:sqlite built in, which holds the leads,
+// messages, memory and settings (bridge/memory.mjs).
 try {
-  const major = Number(process.versions.node.split('.')[0]);
-  if (Number.isFinite(major) && major >= 20) {
-    line(tick, `Node.js ${process.versions.node} (20+ required).`);
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (Number.isFinite(major) && (major > 22 || (major === 22 && minor >= 5))) {
+    line(tick, `Node.js ${process.versions.node} (22.5+ required).`);
   } else {
-    line(warn, `Node.js ${process.versions.node} is below 20. Please upgrade — the bridge needs Node 20 or newer.`);
+    line(warn, `Node.js ${process.versions.node} is below 22.5. Please upgrade: JARVIS needs Node 22.5 or newer for its built-in database.`);
   }
 } catch {
-  line(warn, 'Could not read the Node.js version. JARVIS needs Node 20 or newer.');
+  line(warn, 'Could not read the Node.js version. JARVIS needs Node 22.5 or newer.');
 }
 
 // --- Claude CLI on PATH ---------------------------------------------------

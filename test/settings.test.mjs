@@ -92,6 +92,6 @@ test('refusals are collected for the screen, newest first', () => {
   assert.equal(list[2].where, 'lovable.dev')
   assert.equal(list.length, 3)
   const server = readFileSync(new URL('../bridge/server.mjs', import.meta.url), 'utf8')
-  assert.match(server, /reportRefusal\(\{ source: 'policy', what: reason/)
+  assert.match(server, /reportRefusal\(\{\s*source: input\.tool_name === NAVIGATE_TOOL \? 'browser' : 'policy',\s*what: reason/)
   assert.match(readFileSync(new URL('../bridge/chrome.mjs', import.meta.url), 'utf8'), /reportRefusal\(\{ source: 'browser', what: why, url \}\)/)
 })

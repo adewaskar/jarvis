@@ -25,8 +25,10 @@ can have — Node.js and Chrome. That's the whole list.
   or the platform installer at <https://docs.claude.com/en/docs/claude-code> —
   then run `claude` once and complete login. The bridge reuses that login. **No
   API key**, and usage is billed to your existing Claude account.
-- **Node.js 20 or newer** — free, one installer from <https://nodejs.org>. This
-  is a Node web app, so it is the one unavoidable tool.
+- **Node.js 22.5 or newer** — free, one installer from <https://nodejs.org>. This
+  is a Node web app, so it is the one unavoidable tool. 22.5 is the first
+  version with the built-in database (`node:sqlite`) that holds the leads,
+  messages, memory and settings.
 - **Google Chrome or Microsoft Edge**, in a **real browser window** — not an
   embedded preview pane. Preview panes (including the one inside editors and
   Claude Code) block microphone access, so the page loads and looks right but

@@ -24,7 +24,9 @@ import { visionServer } from './vision.mjs'
 import { memoryServer, sharedDatabase } from './memory.mjs'
 import { approvalAction, approvalsState } from './approvals.mjs'
 import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
-import { createJobRunner, jobsServer } from './jobs.mjs'
+import { NAVIGATE_TOOL, createJobRunner, jobsServer } from './jobs.mjs'
+import { NAVIGATE_SITES, actSitesFrom, navigateProblem } from './browser-scope.mjs'
+import { startDailyBackups } from './backup.mjs'
 import { saveExchange } from './conversations.mjs'
 import { onRefusal, recentRefusals, reportRefusal } from './refusals.mjs'
 import {
@@ -39,7 +41,6 @@ import {
 } from './settings.mjs'
 import { stepLabel } from '../src/lib/steps.ts'
 import { demoServerFor } from './demos-http.mjs'
-import { actSitesFrom } from './browser-scope.mjs'
 import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -333,6 +334,9 @@ mkdirSync(WORKSPACE, { recursive: true })
 const PROJECT_DIR = projectDir()
 // The owner's settings screen saves here (settings.mjs), beside the leads.
 useSettingsFile(join(PROJECT_DIR, 'data', 'settings.json'))
+// A copy of the leads database now and once a day after (backup.mjs). It
+// reports a failure in one line and never stops the bridge.
+startDailyBackups(PROJECT_DIR, { database: () => sharedDatabase(PROJECT_DIR) })
 const PROJECT_RULES = loadProjectRules(PROJECT_DIR)
 const { agents: PROJECT_AGENTS, skipped: SKIPPED_AGENTS } = loadAgents(PROJECT_DIR)
 const HAS_AGENTS = Object.keys(PROJECT_AGENTS).length > 0
@@ -371,9 +375,25 @@ const enforcePolicy = async (input) => {
     const problem = await fetchTargetProblem(input.tool_input?.url)
     if (problem) reason = `Blocked: that address cannot be fetched (${problem}).`
   }
+  // Where the browser may go (browser-scope.mjs). The SDK names the helper
+  // making the call (agent_type, with agent_id) when it runs inside this
+  // conversation; JARVIS himself has neither and keeps the general rules. A
+  // helper without a list of its own opens nothing.
+  let helper = null
+  if (!reason && input.tool_name === NAVIGATE_TOOL) {
+    helper = input.agent_id ? String(input.agent_type ?? 'unknown helper') : null
+    const problem = navigateProblem(input.tool_input?.url, { allowedSites: helper ? (NAVIGATE_SITES[helper] ?? []) : null })
+    if (problem) reason = `Blocked: ${problem}.`
+  }
   if (!reason) return {}
   console.log(`[jarvis] tool ${input.tool_name} -> deny (policy)`)
-  reportRefusal({ source: 'policy', what: reason, tool: input.tool_name, url: input.tool_input?.url })
+  reportRefusal({
+    source: input.tool_name === NAVIGATE_TOOL ? 'browser' : 'policy',
+    what: reason,
+    tool: input.tool_name,
+    url: input.tool_input?.url,
+    agent: helper,
+  })
   return {
     hookSpecificOutput: {
       hookEventName: 'PreToolUse',
@@ -1305,7 +1325,14 @@ const JOBS = HAS_AGENTS
       servers: (agent, tools) => ({
         jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
         ...(!DISABLED.has('browser') && tools.some((t) => t.startsWith('mcp__jarvis_chrome__'))
-          ? { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES, actSites: actSitesNow(ACT_SITES) }) }
+          ? {
+              jarvis_chrome: chromeServer({
+                allowWrites: ALLOW_WRITES,
+                actSites: actSitesNow(ACT_SITES),
+                // A job's browser goes only where its helper may (none if unlisted).
+                navigateSites: NAVIGATE_SITES[agent] ?? [],
+              }),
+            }
           : {}),
       }),
       policyHook: enforcePolicy,

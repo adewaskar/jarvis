@@ -19,6 +19,10 @@
  */
 import { stamp } from './clock.mjs'
 import { reportRefusal } from './refusals.mjs'
+import { NAVIGATE_SITES, navigateProblem } from './browser-scope.mjs'
+
+/** The browser tool that opens a page (chrome.mjs). */
+export const NAVIGATE_TOOL = 'mcp__jarvis_chrome__chrome_navigate'
 import { dailyPlan, dailyPlanText } from './daily.mjs'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
@@ -107,16 +111,23 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
     if (!def) throw new Error(`the ${agentName} helper is switched off in the settings`)
     const allowed = new Set(def.tools ?? [])
     const builtins = [...allowed].filter((t) => !t.startsWith('mcp__'))
-    // The same safety hook as everywhere, plus: only this helper's own tools.
+    // The same safety hook as everywhere, plus: only this helper's own tools,
+    // and only the sites this helper may open (browser-scope.mjs). A job runs
+    // the helper as the main thread, so the bridge's hook cannot tell which
+    // helper it is: the job, which knows, checks navigation itself.
+    const deny = (reason) => ({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `Blocked: ${reason}.` },
+    })
     const hook = async (input) => {
       if (!allowed.has(input.tool_name)) {
         reportRefusal({ source: 'helper', what: `not one of the ${agentName} helper's tools`, tool: input.tool_name, agent: agentName })
-        return {
-          hookSpecificOutput: {
-            hookEventName: 'PreToolUse',
-            permissionDecision: 'deny',
-            permissionDecisionReason: `Blocked: ${input.tool_name} is not one of the ${agentName} helper's tools.`,
-          },
+        return deny(`${input.tool_name} is not one of the ${agentName} helper's tools`)
+      }
+      if (input.tool_name === NAVIGATE_TOOL) {
+        const problem = navigateProblem(input.tool_input?.url, { allowedSites: NAVIGATE_SITES[agentName] ?? [] })
+        if (problem) {
+          reportRefusal({ source: 'browser', what: problem, tool: input.tool_name, url: input.tool_input?.url, agent: agentName })
+          return deny(problem)
         }
       }
       return policyHook(input)

@@ -7,7 +7,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
-import { actionProblem, isMapsPlace, labelProblem, newTabId, tabUrl, textOf, typedProblem } from './browser-scope.mjs'
+import { actionProblem, isMapsPlace, labelProblem, navigateProblem, newTabId, tabUrl, textOf, typedProblem } from './browser-scope.mjs'
 import { reportRefusal } from './refusals.mjs'
 
 /**
@@ -714,7 +714,12 @@ export const PAGE_PHOTOS_SCRIPT = `(() => {
   return JSON.stringify([...out].slice(0, 12))
 })()`
 
-export function chromeServer({ allowWrites, actSites = [] }) {
+/**
+ * `navigateSites`: where this browser may navigate (browser-scope.mjs). Left out
+ * (undefined) for JARVIS himself, who may open any public web page; a helper's
+ * job passes its own list, and an empty list allows no navigation at all.
+ */
+export function chromeServer({ allowWrites, actSites = [], navigateSites = null }) {
   const tools = [
     tool(
       'chrome_page_photos',
@@ -792,6 +797,11 @@ export function chromeServer({ allowWrites, actSites = [] }) {
         tabId,
       },
       async (args) => {
+        // Where this browser may go (browser-scope.mjs): a helper's own list,
+        // or for JARVIS any public web page. Checked here as well as in the
+        // safety hooks, so a missed hook still cannot send the browser off.
+        const problem = navigateProblem(args?.url, { allowedSites: navigateSites })
+        if (problem) return refuse(problem, args?.url)
         const out = await forward('navigate')(args)
         if (out.isError) return out
         // Do not hand back until the page is really there. Everything the model

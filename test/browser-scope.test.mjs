@@ -13,14 +13,16 @@ import { loadAgents, DEFAULT_PROJECT_DIR } from '../bridge/project.mjs'
 const sites = { actSites: DEFAULT_ACT_SITES }
 const may = (url, opts = sites) => actionProblem(url, opts) === null
 
-test('actions are allowed on the site builders and Google search', () => {
+test('actions are allowed on the site builders, and no longer on Google by default', () => {
   assert.equal(may('https://lovable.dev/projects/abc'), true)
   assert.equal(may('https://lovable.dev/'), true)
   assert.equal(may('https://preview-123.lovable.app/'), true)
   assert.equal(may('https://bolt.new/~/project'), true)
   assert.equal(may('https://v0.app/chat/x'), true)
-  assert.equal(may('https://www.google.com/search?q=cafe+jakarta'), true)
-  assert.equal(may('https://www.google.com/maps/place/x'), true)
+  // On Google a click can be public in the owner's name (a review, a rating),
+  // and the Lead Finder only reads: Google is off the default list.
+  assert.equal(may('https://www.google.com/search?q=cafe+jakarta'), false)
+  assert.equal(may('https://www.google.com/maps/place/x'), false)
 })
 
 test('everything else is refused: mail, sign-in, other sites, look-alike hosts', () => {

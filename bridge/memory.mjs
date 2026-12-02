@@ -43,12 +43,17 @@ import {
  */
 
 // node:sqlite ships with Node 22.5+. Loaded lazily so an older Node still
-// starts the bridge; the database tools then say plainly what is missing.
+// starts the bridge; the database tools then say plainly what is missing, and
+// one line at start says what to do about it.
+export const SQLITE_MISSING =
+  `[jarvis] The leads database needs Node.js 22.5 or newer (this is ${process.versions.node}). ` +
+  'Install the current version from https://nodejs.org and start JARVIS again.'
 let sqlite = null
 try {
   sqlite = await import('node:sqlite')
 } catch {
   sqlite = null
+  console.warn(SQLITE_MISSING)
 }
 
 export const PROGRESS_FILE = 'progress.md'
