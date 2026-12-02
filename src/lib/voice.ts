@@ -227,6 +227,16 @@ function mergeTranscript(held: string, incoming: string): string {
       return `${lead} ${b.slice(k).map((t) => t.raw).join(' ')}`.replace(/\s+/g, ' ').trim()
     }
   }
+  // Scripts without word spaces — Chinese, Japanese, Thai — arrive as a single
+  // token, so none of the word-level checks above can see a re-emission.
+  // Compare the keys run together instead: a longer transcript that starts
+  // with what is held replaces it; a shorter one it already ends with is kept.
+  // Partial overlap inside one token is not attempted — it is rare, and a rule
+  // for it is easy to make worse than the problem.
+  const ka = a.map((t) => t.key).join('')
+  const kb = b.map((t) => t.key).join('')
+  if (kb.startsWith(ka)) return incoming
+  if (ka.endsWith(kb)) return held
   return `${held} ${incoming}`.replace(/\s+/g, ' ').trim()
 }
 
