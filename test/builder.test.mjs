@@ -136,3 +136,12 @@ test('build_demo runs in read-only mode, and nothing in the builder publishes', 
   const source = readFileSync(new URL('../bridge/builder.mjs', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /fetch\(|netlify|https\.request|child_process/)
 })
+
+test('our own demos move in CSS only, and stand still for reduced motion', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../bridge/builder.mjs', import.meta.url), 'utf8')
+  const motion = src.slice(src.indexOf('const MOTION'))
+  assert.match(motion, /@media \(prefers-reduced-motion:no-preference\)\{[\s\S]*\.hero h1\{animation:rise/)
+  assert.match(motion, /@supports \(animation-timeline:view\(\)\)/)
+  assert.doesNotMatch(motion, /<script|<video/)
+})

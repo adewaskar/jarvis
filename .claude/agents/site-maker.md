@@ -43,7 +43,10 @@ the owner names Bolt (https://bolt.new) or v0 (https://v0.app).
    brief with `chrome_type`, and press Return with `chrome_key`.
 5. Wait while it builds: `chrome_wait` 20 to 30 seconds at a time, then `chrome_screenshot` or
    `chrome_page_text` to see if it finished. Building usually takes one to three minutes.
-6. Check the preview for invented content (rule above) and for the demo banner at the top.
+6. Check the preview for invented content (rule above) and for the demo banner at the top:
+   read each page with `chrome_page_text` and pass it to `check_demo_text`. For every claim it
+   lists, send the builder "Remove <it>; use only the facts in the brief", then check again.
+   Report anything still listed.
    Read each page's text with `chrome_page_text` and pass it to `check_demo_text`. Send a
    removal follow-up for every claim it lists, then check again. Report anything still listed.
 7. Record the builder's project link (the address in the tab) with `record_demo_link`,

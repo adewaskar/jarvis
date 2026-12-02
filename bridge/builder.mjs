@@ -300,8 +300,41 @@ body{padding-bottom:80px}
 section.block{padding:48px 0}
 .fact{border:0;border-bottom:1px solid var(--line)}
 .btn{flex:1 1 100%}
-}`
 }
+${MOTION}`
+}
+
+/**
+ * Web motion, in CSS only (the demo pages run no scripts): one orchestrated
+ * entrance on the hero, sections that settle in as they scroll into view,
+ * and responses to the visitor's pointer. Nothing moves for visitors who
+ * ask for reduced motion, and without scroll-timeline support every section
+ * is simply shown.
+ */
+const MOTION = `.hero{overflow:hidden}
+.btn{transition:transform .25s cubic-bezier(.2,.7,.2,1),box-shadow .25s,background-color .25s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(0,0,0,.18)}
+.btn:active{transform:translateY(0)}
+nav a{transition:color .2s,box-shadow .2s}nav a:hover{color:var(--brand)}
+.gallery img,.why img{transition:filter .5s,transform .6s cubic-bezier(.2,.7,.2,1)}
+.gallery img:hover{filter:brightness(1.06) saturate(1.08)}
+.features li{transition:background-color .25s,color .25s}
+.features li:hover{background:var(--brand);color:#fff}
+@media (prefers-reduced-motion:no-preference){
+@keyframes settle{from{transform:scale(1.12)}to{transform:scale(1)}}
+@keyframes rise{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:none}}
+@keyframes lift{from{opacity:0;transform:translateY(40px)}to{opacity:1;transform:none}}
+@keyframes ring{0%{box-shadow:0 6px 20px rgba(0,0,0,.2),0 0 0 0 rgba(31,157,85,.55)}100%{box-shadow:0 6px 20px rgba(0,0,0,.2),0 0 0 18px rgba(31,157,85,0)}}
+.hero img.bg{animation:settle 2.4s cubic-bezier(.16,.8,.24,1) both}
+.hero h1{animation:rise .9s .25s cubic-bezier(.2,.7,.2,1) both}
+.hero p{animation:rise .9s .45s cubic-bezier(.2,.7,.2,1) both}
+.hero .actions{animation:rise .9s .65s cubic-bezier(.2,.7,.2,1) both}
+.float{animation:lift .6s 1.4s cubic-bezier(.2,.7,.2,1) both,ring 1.6s 2.2s ease-out 1}
+@supports (animation-timeline:view()){
+section.block h2,.why li,.fav li,.gallery img,.features li,.visit>*,.cta .wrap,.fact{animation:lift linear both;animation-timeline:view();animation-range:entry 0% entry 55%}
+.why img{animation:settle linear both;animation-timeline:view();animation-range:entry 0% cover 50%}
+}
+}`
 
 const FONTS =
   '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' +

@@ -179,8 +179,12 @@ SECOND PAGE — the 3D experience, at ${scene.path[language]}, linked from the m
 
   const design = `HOME PAGE DESIGN:
 - Premium and distinctive, mobile first. Most visitors open it from WhatsApp on a mid-range Android phone on mobile data, so it must load fast and scroll smoothly there.
-- The first screen shows ${photos.length ? 'the first photo full-width with a slow cinematic zoom' : 'the business name large'}; the name appears letter by letter, then the WhatsApp button.
-- Sections rise softly into view as you scroll; customer favourites appear one by one.
+- Motion means professional web-interface animation made in code on the page (transitions, scroll reveals, hover and press states), never a video: no video files, video backgrounds or GIFs. Keep it calm and consistent: one easing curve, 200 to 700 ms, nothing bouncing or spinning.
+- The first screen shows ${photos.length ? 'the first photo full-width, settling from a slight zoom to still over about two seconds' : 'the business name large'}; the name, the line under it and the WhatsApp button then fade up one after another.
+- The header is see-through over the first photo and turns solid with a soft shadow once you scroll.
+- Sections rise softly into view as you scroll; customer favourites appear one by one; the first photo moves a little slower than the page (gentle parallax).
+- Buttons and cards respond to the pointer: a small lift and shadow on hover, a press-down on tap.
+- Moving between pages fades smoothly instead of jumping.
 - The gallery swipes sideways on phones (scroll snap), with a subtle 3D tilt on hover on computers.
 - The WhatsApp button pulses once when it first appears, then stays still; it stays reachable while scrolling.
 - A section with a Google search result mock-up using only the business name, rating and address, with this label shown clearly above it: "${PREVIEW.google[language]}".

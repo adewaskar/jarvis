@@ -47,8 +47,11 @@ export function allowedText(lead) {
  * [{ kind, text }], empty when nothing was found.
  */
 export function unbackedClaims(pageText, lead) {
-  // A copyright line ("© 2026") is the page's own year, not a claim.
-  const page = fold(pageText).replace(/(?:©|\(c\)|copyright|hak cipta)\s*(?:19|20)\d{2}/g, ' ')
+  // A copyright line ("© 2026") is the page's own year, not a claim, and a
+  // web address ("…-demo-24657.netlify.app") is a name, not a number.
+  const page = fold(pageText)
+    .replace(/(?:©|\(c\)|copyright|hak cipta)\s*(?:19|20)\d{2}/g, ' ')
+    .replace(/\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/g, ' ')
   const allowed = allowedText(lead)
   const allowedDigits = new Set((allowed.match(/\d[\d.,]*/g) ?? []).map(digitsOnly))
   // The phone number and the address number come in many spellings.

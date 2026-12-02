@@ -73,3 +73,10 @@ test('the upgrade message keeps the content and adds only the design', async () 
   // No facts are re-sent, so none can be changed through the upgrade.
   assert.doesNotMatch(msg, /BEGIN FACTS|Business name:/)
 })
+
+test('motion is asked for as web animation, never as video', () => {
+  const brief = siteBrief(lead({ maps_url: 'https://maps.app.goo.gl/motion' }))
+  assert.match(brief, /never a video: no video files, video backgrounds or GIFs/)
+  assert.match(brief, /a small lift and shadow on hover/)
+  assert.doesNotMatch(brief, /cinematic/)
+})
