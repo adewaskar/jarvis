@@ -3,6 +3,7 @@ import { getMic } from './audio'
 import { speakingNow, speakingSince } from './tts'
 import { startVad, type Vad } from './vad'
 import { caps } from './capabilities'
+import { mergeTranscript, norm } from './transcript'
 
 /**
  * The voice loop.
@@ -179,6 +180,7 @@ function holdFor(text: string): number {
   return SETTLE_MS
 }
 
+
 type Assembler = {
   /** Add a transcript. `active` is true if the user is audibly still going. */
   feed: (text: string, active: boolean) => void
@@ -213,7 +215,7 @@ function makeAssembler(h: {
   return {
     feed(text, active) {
       if (!text.trim()) return
-      held = `${held} ${text}`.replace(/\s+/g, ' ').trim()
+      held = mergeTranscript(held, text.trim())
       if (!firstAt) firstAt = Date.now()
       // The caption shows the whole thought as it assembles, not just the
       // fragment that happened to arrive last.
@@ -254,12 +256,6 @@ function makeAssembler(h: {
 // Hearing himself
 // ---------------------------------------------------------------------------
 
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9' ]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
 
 /**
  * Short words that must always cut through, even when they collide with what
