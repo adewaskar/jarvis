@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "skills": {
+    "frontend-design": {
+      "source": "anthropics/skills",
+      "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+      "sourceType": "github",
+      "skillPath": "skills/frontend-design/SKILL.md",
+      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c"
+    },
+    "immersive-3d-web": {
+      "source": "Flaeren/immersive-3d-web",
+      "commit": "ed1afe7d05f593c6737d79145ba79c270cc5469b",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "96b45a12ecb8890edec8f671bb5ed0ac32c5b5971fd2b4e4db455c20944093da"
+    },
+    "impresario": {
+      "source": "Shushant17711/impresario",
+      "commit": "a41de27f00c6511a8bc66aa523bf42fc04983ee6",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "cb89b95f77585b5e03781d38d490f350bc818f9f2e406244149cc1d08a023aa0"
+    },
+    "ui-ux-pro-max": {
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "commit": "2de1134dc4d1cfe112934611ae5803ae17a1bd7e",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "computedHash": "605686282fb6812d8e3f4b1a06c9fb8ba7be4d7395090f41f221a9ba5a3dbe6b"
+    }
+  }
+}

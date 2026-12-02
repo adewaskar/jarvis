@@ -1,0 +1,4 @@
+node_modules/
+.impresario/shots/
+*.tgz
+.impresario/
