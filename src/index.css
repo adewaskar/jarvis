@@ -2112,3 +2112,11 @@ kbd {
   letter-spacing: normal;
 }
 .refusals-toast strong { color: #ffb37a; font-weight: 600; }
+
+/* Demo builders in Settings: name, status, and up/down to reorder. */
+.builders { list-style: decimal inside; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.builders li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.builder-name { min-width: 150px; color: #fff; }
+.builder-ok { color: #7be0a8; font-size: 13px; }
+.builder-out { color: #ffb08a; font-size: 13px; }
+.builder-move { display: inline-flex; gap: 4px; margin-left: auto; }

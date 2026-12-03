@@ -128,7 +128,7 @@ const VETO_EXEMPT = new Set([
 
 /** jarvis_memory tools that only read. */
 export const MEMORY_READS = new Set([
-  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups', 'site_brief', 'site_upgrade_brief', 'check_demo_text', 'publish_plan', 'daily_plan', 'search_conversations', 'recent_conversations',
+  'read_progress', 'check_pipeline', 'list_leads', 'list_drafts', 'list_flags', 'list_follow_ups', 'site_brief', 'site_upgrade_brief', 'check_demo_text', 'publish_plan', 'daily_plan', 'search_conversations', 'recent_conversations', 'builder_brief',
 ])
 
 /** jarvis_memory tools that write the project's own data, and nothing else. */
@@ -136,6 +136,7 @@ export const MEMORY_PROJECT_WRITES = new Set([
   'log_progress', 'save_lead', 'save_lead_details', 'build_demo', 'record_demo_link', 'mark_do_not_contact',
   'draft_message', 'open_draft', 'confirm_sent', 'discard_draft',
   'record_reply', 'set_status', 'flag_for_owner', 'resolve_flag',
+  'start_demo', 'builder_out_of_quota', 'finish_demo', 'check_built_demo',
 ])
 
 export function decideTool(name, allowWrites = false, { projectWrites = true } = {}) {

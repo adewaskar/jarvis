@@ -47,6 +47,11 @@ const STEPS: Record<string, string> = {
   check_demo_text: 'checking for made-up claims',
   publish_plan: 'checking the demo before publishing',
   daily_plan: "planning today's work",
+  start_demo: 'choosing a site builder for the demo',
+  builder_brief: "preparing the builder's brief",
+  builder_out_of_quota: 'switching to the next site builder',
+  finish_demo: 'recording where the demo is',
+  check_built_demo: 'checking the demo for made-up claims',
   search_conversations: 'searching past conversations',
   recent_conversations: 'reading recent conversations',
   // Background jobs

@@ -190,6 +190,50 @@ export function Settings({ open, onClose }: { open: boolean; onClose: () => void
               })}
             </section>
 
+            {reply.builders && reply.builders.length > 0 && (
+              <section>
+                <h3>Demo builders, first choice first</h3>
+                <ol className="builders">
+                  {reply.builders.map((b, i) => {
+                    const order = reply.builders!.map((x) => x.builder)
+                    const own = b.builder === 'own'
+                    // "own" (our builder) is always last: it never runs out.
+                    const move = (to: number) => {
+                      const next = order.filter((x) => x !== b.builder)
+                      next.splice(to, 0, b.builder)
+                      void save({ builderOrder: next }, 'Builder order')
+                    }
+                    return (
+                      <li key={b.builder}>
+                        <span className="builder-name">{b.name}</span>
+                        <span className={b.available ? 'builder-ok' : 'builder-out'}>
+                          {b.available ? 'available' : `out of quota until ${b.untilText ?? b.until}`}
+                        </span>
+                        {!own && (
+                          <span className="builder-move">
+                            <button className="quiet" disabled={i === 0} onClick={() => move(i - 1)} aria-label={`Move ${b.name} up`}>
+                              Up
+                            </button>
+                            <button
+                              className="quiet"
+                              disabled={i >= order.length - 2}
+                              onClick={() => move(i + 1)}
+                              aria-label={`Move ${b.name} down`}
+                            >
+                              Down
+                            </button>
+                          </span>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ol>
+                <p className="approvals-note">
+                  A demo starts in the first available builder. If one runs out part-way, the same lead starts fresh in the next one; our own builder is always last. Nothing is ever published from a builder.
+                </p>
+              </section>
+            )}
+
             <section>
               <h3>Sites JARVIS may click and type on</h3>
               <ul className="sites">

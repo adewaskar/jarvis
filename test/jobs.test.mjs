@@ -172,3 +172,34 @@ test('job tools are allowed, the bridge runs one runner for every connection', (
   assert.ok(server.indexOf('const JOBS = HAS_AGENTS') < server.indexOf("wss.on('connection'"), 'one runner, created before any connection')
   assert.match(server, /policyHook: enforcePolicy/)
 })
+
+test('a job that the SDK ends by throwing still records the tokens it used, and reports the failure', async () => {
+  const db = openDatabase(mkdtempSync(join(tmpdir(), 'lead-jobs-')))
+  const runQuery = (prompt, options) => ({
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'assistant', message: { id: 'm1', model: options.model, usage: { input_tokens: 5000, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: 'text', text: 'Built; now reading the code.' }] } }
+      throw new Error('Claude Code returned an error result: Reached maximum number of turns (80)')
+    },
+  })
+  const jobs = createJobRunner({ database: () => db, agents: AGENTS, rules: '', runQuery, servers: () => ({}), policyHook: async () => ({}) })
+  const r = jobs.start({ agent: 'lead-finder', task: 'Search.' })
+  await settle()
+  const job = jobs.get(r.id)
+  assert.equal(job.status, 'failed')
+  assert.match(job.report, /Reached maximum number of turns \(80\)\. Last report: Built; now reading the code\./)
+  const usage = db.prepare('SELECT outcome, input, output, by_agent FROM usage_turns').get()
+  assert.equal(usage.outcome, 'error')
+  assert.equal(JSON.parse(usage.by_agent)[0].tokens, 5300)
+})
+
+test('the Site Maker gets more steps per job than the other helpers', async () => {
+  const { maxTurnsFor } = await import('../bridge/jobs.mjs')
+  assert.equal(maxTurnsFor('site-maker'), 200)
+  assert.equal(maxTurnsFor('lead-finder'), 80)
+  const db = openDatabase(mkdtempSync(join(tmpdir(), 'lead-jobs-')))
+  const run = fakeRun()
+  const jobs = createJobRunner({ database: () => db, agents: { 'site-maker': { prompt: 'x', tools: [], model: 'sonnet' } }, rules: '', runQuery: run.runQuery, servers: () => ({}), policyHook: async () => ({}) })
+  jobs.start({ agent: 'site-maker', task: 'Build.' })
+  await settle()
+  assert.equal(run.calls[0].options.maxTurns, 200)
+})

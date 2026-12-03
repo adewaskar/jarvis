@@ -193,6 +193,16 @@ export type Settings = {
   helperModels: Record<string, string>
   helpersOff: string[]
   actSites: string[] | null
+  builderOrder?: string[] | null
+}
+/** One demo builder in the owner's order (bridge/builders.mjs). */
+export type BuilderState = {
+  builder: string
+  name: string
+  available: boolean
+  until: string | null
+  untilText: string | null
+  note: string | null
 }
 export type SettingsReply = {
   settings: Settings
@@ -204,7 +214,9 @@ export type SettingsReply = {
     helpers: Record<string, { model: string; description: string }>
     defaultActSites: string[]
     hardDailyFirstMessages: number
+    builderNames?: Record<string, string>
   }
+  builders?: BuilderState[]
   refusals: Refusal[]
 }
 

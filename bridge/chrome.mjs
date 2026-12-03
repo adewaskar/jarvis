@@ -718,8 +718,12 @@ export const PAGE_PHOTOS_SCRIPT = `(() => {
  * `navigateSites`: where this browser may navigate (browser-scope.mjs). Left out
  * (undefined) for JARVIS himself, who may open any public web page; a helper's
  * job passes its own list, and an empty list allows no navigation at all.
+ *
+ * `agent`: the helper this browser works for, set only by a background job
+ * (which knows). It opens that helper's narrow button exceptions
+ * (browser-scope.mjs BUTTON_EXCEPTIONS); JARVIS's own browser has none.
  */
-export function chromeServer({ allowWrites, actSites = [], navigateSites = null }) {
+export function chromeServer({ allowWrites, actSites = [], navigateSites = null, agent = null }) {
   const tools = [
     tool(
       'chrome_page_photos',
@@ -995,7 +999,15 @@ export function chromeServer({ allowWrites, actSites = [], navigateSites = null 
           label = ''
         }
         if (!label.trim()) return refuse('that element could not be read, so it is not used', urls[0])
-        const problem = labelProblem(label)
+        // The page's host and this browser's helper decide the one narrow
+        // exception per site builder (its send button, for the Site Maker).
+        let host = null
+        try {
+          host = new URL(urls[0]).hostname
+        } catch {
+          host = null
+        }
+        const problem = labelProblem(label, { host, agent })
         if (problem) return refuse(problem, urls[0])
       }
       if (kind === 'type' || kind === 'form') {

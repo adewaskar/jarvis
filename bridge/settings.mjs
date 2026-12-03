@@ -14,6 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DEFAULT_ACT_SITES, normalHost } from './browser-scope.mjs'
+import { BUILDERS, DEFAULT_BUILDER_ORDER, normalOrder } from './builders.mjs'
 
 /** CLAUDE.md section 2: at most 15 first messages a day. */
 export const HARD_DAILY_FIRST_MESSAGES = 15
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   helperModels: {}, // agent → model; missing: the agent file's own model
   helpersOff: [],
   actSites: null, // null: DEFAULT_ACT_SITES (or JARVIS_BROWSER_ACT_SITES)
+  builderOrder: null, // null: DEFAULT_BUILDER_ORDER (AI Studio, Lovable, Bolt, own)
 })
 
 let file = null
@@ -99,6 +101,17 @@ export function checkSettings(current, patch, agentNames = []) {
       next.actSites = sites
     }
   }
+  if ('builderOrder' in patch) {
+    // The demo builders, first choice first. Only known builders; "own" (our
+    // build_demo) is always put last and cannot be removed, so a demo can
+    // always be made (builders.mjs).
+    if (patch.builderOrder === null) next.builderOrder = null
+    else {
+      const unknown = (patch.builderOrder ?? []).find((b) => !BUILDERS[String(b ?? '').toLowerCase()])
+      if (unknown !== undefined) return { problem: `there is no demo builder called ${unknown}` }
+      next.builderOrder = normalOrder(patch.builderOrder)
+    }
+  }
   return { settings: next }
 }
 
@@ -136,6 +149,9 @@ export const newLeadsPerDay = () => currentSettings().newLeadsPerDay
 
 /** The sites JARVIS may act on now. */
 export const actSitesNow = (fallback = DEFAULT_ACT_SITES) => currentSettings().actSites ?? fallback
+
+/** The demo builders to try, first choice first, always ending with "own". */
+export const builderOrderNow = () => normalOrder(currentSettings().builderOrder ?? DEFAULT_BUILDER_ORDER)
 
 /** The project's helpers with the owner's model choices, without the ones switched off. */
 export function agentsNow(agents) {

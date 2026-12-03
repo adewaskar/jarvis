@@ -5,6 +5,9 @@ import { basename, dirname, join } from 'node:path'
 import { stamp } from './clock.mjs'
 import { USAGE_SCHEMA } from './usage.mjs'
 import { JOBS_SCHEMA } from './jobs.mjs'
+import { BUILDER_QUOTA_SCHEMA } from './builders.mjs'
+import { briefFor, builderOutOfQuota, checkBuiltDemo, finishDemo, startDemo } from './demostart.mjs'
+import { builderOrderNow } from './settings.mjs'
 import { CONVERSATIONS_SCHEMA, exchangesText, recentConversations, searchConversations } from './conversations.mjs'
 import { listLeads, markDoNotContact, saveLead, saveLeadDetails, whatsappProblem } from './leads.mjs'
 import { buildDemo } from './builder.mjs'
@@ -173,6 +176,14 @@ export function openDatabase(dir) {
   db.exec(INBOX_SCHEMA)
   db.exec(USAGE_SCHEMA)
   db.exec(JOBS_SCHEMA)
+  // Demo builders (builders.mjs): which builder made each demo, its project
+  // name inside that builder (where to export from if the client says yes),
+  // and whether it was started, finished or left half-built.
+  db.exec(BUILDER_QUOTA_SCHEMA)
+  const demoColumns = db.prepare('PRAGMA table_info(demos)').all().map((c) => c.name)
+  if (!demoColumns.includes('project_name')) db.exec('ALTER TABLE demos ADD COLUMN project_name TEXT')
+  if (!demoColumns.includes('state')) db.exec('ALTER TABLE demos ADD COLUMN state TEXT')
+  if (!demoColumns.includes('note')) db.exec('ALTER TABLE demos ADD COLUMN note TEXT')
   db.exec(CONVERSATIONS_SCHEMA)
   return db
 }
@@ -437,6 +448,122 @@ export function memoryServer(dir, { previewBase = null } = {}) {
             return text(`Recorded the ${r.public ? 'public' : 'editor'} demo link for ${r.name}.`)
           } catch (err) {
             return text(`The link could not be recorded: ${err.message}`)
+          }
+        },
+      ),
+      // ---- Demo builders: AI Studio, Lovable, Bolt, then our own (demostart.mjs)
+      tool(
+        'start_demo',
+        'Start the demo for a lead in the first site builder that still has quota (the owner\'s ' +
+          'order: Google AI Studio, Lovable, Bolt, then our own builder). Refuses a lead that is ' +
+          'do not contact, has no mobile number, or is missing details or photos, and says exactly ' +
+          'what is missing. With our own builder the demo is built at once; with a site builder it ' +
+          'gives the builder, the project name and where to start, and then the Site Maker builds it ' +
+          'as a background job (start_job with agent site-maker).',
+        { lead_id: z.union([z.number(), z.string()]) },
+        async ({ lead_id: leadId }) => {
+          try {
+            const r = await startDemo(database(), dir, leadId, { order: builderOrderNow() })
+            if (!r.started) return text(`Not started: ${r.reason}`)
+            if (r.builder === 'own') {
+              return text(`Built with our own builder (no site builder had quota): ${r.built.pages.join(', ')} in ${r.built.folder}. Not published.`)
+            }
+            return text(
+              `Starting in ${r.builderName}. Project name: "${r.projectName}". Now start a background job: start_job with kind ` +
+                `"helper", agent "site-maker", and the task "Build the demo for lead ${leadId} in ${r.builder}: get the brief with ` +
+                `builder_brief, start a new project at ${r.startUrl}, paste it exactly, and follow your steps. Never publish."`,
+            )
+          } catch (err) {
+            return text(`The demo could not be started: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'builder_brief',
+        'The exact brief to paste into a site builder (aistudio, lovable or bolt) for a lead, with ' +
+          'the project name and where to start. Paste it as it is. Changes nothing.',
+        { lead_id: z.union([z.number(), z.string()]), builder: z.enum(['aistudio', 'lovable', 'bolt']) },
+        async ({ lead_id: leadId, builder }) => {
+          try {
+            const r = briefFor(database(), leadId, builder)
+            if (!r.ok) return text(`No brief: ${r.reason}`)
+            return text(`Builder: ${r.builderName}\nStart at: ${r.startUrl}\nProject name: "${r.projectName}"\n\nBRIEF (paste exactly):\n${r.brief}`)
+          } catch (err) {
+            return text(`The brief could not be made: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'builder_out_of_quota',
+        'The builder said it is out of quota, credits, tokens or a rate limit. Records it (with the ' +
+          'reset time if the builder showed one), leaves the half-built project as it is and notes it ' +
+          'on the lead, and starts the SAME lead fresh in the next available builder. Returns the one ' +
+          'sentence to tell the owner. Never continue the same project in another builder.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          builder: z.enum(['aistudio', 'lovable', 'bolt']),
+          message_seen: z.string().describe('The builder\'s own words about the limit, exactly as shown.'),
+          resets_at: z.string().optional().describe('"YYYY-MM-DD HH:MM" if the builder said when it resets.'),
+          project_url: z.string().optional().describe('The half-built project\'s address from the address bar (no tokens).'),
+        },
+        async ({ lead_id: leadId, builder, message_seen: seen, resets_at: resetsAt, project_url: projectUrl }) => {
+          try {
+            const r = await builderOutOfQuota(
+              database(),
+              dir,
+              { lead_id: leadId, builder, resets_at: resetsAt ?? null, note: seen, project_url: projectUrl ?? null },
+              { order: builderOrderNow() },
+            )
+            if (!r.ok) return text(`Not recorded: ${r.reason}`)
+            const n = r.next
+            const nextStep = !n.started
+              ? `The lead could not be started again: ${n.reason}`
+              : n.builder === 'own'
+                ? `Our own builder made it instead: ${n.built.pages.join(', ')} in ${n.built.folder}.`
+                : `Now build it fresh in ${n.builderName}: builder_brief for ${n.builder}, a NEW project at ${n.startUrl}, project name "${n.projectName}".`
+            return text(`Tell the owner: "${r.message}"\n${nextStep}`)
+          } catch (err) {
+            return text(`The quota could not be recorded: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'finish_demo',
+        'The builder has finished the demo: record the project address (from the address bar, never ' +
+          'a preview link with a token) and its name inside the builder, so the owner can export it if ' +
+          'the client says yes. Nothing is published.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          builder: z.enum(['aistudio', 'lovable', 'bolt']),
+          project_url: z.string(),
+          project_name: z.string().optional(),
+        },
+        async (args) => {
+          try {
+            const r = finishDemo(database(), args)
+            return text(r.ok ? `Recorded: ${r.name}'s demo is in ${args.builder} as "${r.projectName}".` : `Not recorded: ${r.reason}`)
+          } catch (err) {
+            return text(`The demo could not be recorded: ${err.message}`)
+          }
+        },
+      ),
+      tool(
+        'check_built_demo',
+        'The honesty check on a builder\'s demo: pass the text of its generated code (the page files ' +
+          'from the Code view, since no builder\'s preview text can be read). Anything unbacked (praise, ' +
+          'years, prices, quotes, numbers) is flagged to the owner and noted on the demo.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          builder: z.enum(['aistudio', 'lovable', 'bolt']),
+          text: z.string(),
+        },
+        async ({ lead_id: leadId, builder, text: code }) => {
+          try {
+            const r = checkBuiltDemo(database(), { lead_id: leadId, builder, text: code })
+            if (!r.ok) return text(`Not checked: ${r.reason}`)
+            return text(r.clean ? 'Claims check: clean.' : `Flagged to the owner (flag ${r.flagId}): ${r.summary}`)
+          } catch (err) {
+            return text(`The demo could not be checked: ${err.message}`)
           }
         },
       ),

@@ -32,6 +32,9 @@ export const DEFAULT_ACT_SITES = [
   '*.bolt.new',
   'v0.app',
   'v0.dev',
+  // Google AI Studio, the first builder in the chain. Exact host: it is not
+  // the rest of google.com.
+  'aistudio.google.com',
 ]
 
 /**
@@ -194,7 +197,15 @@ export function tabUrl(reply, tabId) {
 }
 
 /** Demo links a builder agent may record: the builders' own hosts and free hosts. */
-const DEMO_HOSTS = ['*.lovable.app', 'lovable.dev', '*.bolt.new', 'bolt.new', '*.vercel.app', 'v0.app', 'v0.dev', '*.netlify.app', '*.github.io']
+const DEMO_HOSTS = ['*.lovable.app', 'lovable.dev', '*.bolt.new', 'bolt.new', '*.vercel.app', 'v0.app', 'v0.dev', '*.netlify.app', '*.github.io', 'aistudio.google.com']
+
+/**
+ * Words in an address's query or fragment that mean it carries a key.
+ * Lovable's "Open preview" link has one (__lovable_token=…), and anyone
+ * holding that link can open a private preview: it is never saved to a lead
+ * or shown in a report.
+ */
+const SECRET_PARAM = /(^|[?&#;])[^=&#]*(token|secret|key|auth|session|signature|sig|receipt|code)[^=&#]*=/i
 
 export function demoLinkProblem(url) {
   let u
@@ -206,6 +217,9 @@ export function demoLinkProblem(url) {
   if (u.protocol !== 'https:') return 'a demo link must start with https://'
   if (!DEMO_HOSTS.some((entry) => hostMatches(u.hostname, entry))) {
     return `a demo link must be on ${DEMO_HOSTS.join(', ')}`
+  }
+  if (u.username || u.password || SECRET_PARAM.test(`${u.search}${u.hash}`)) {
+    return 'that address carries an access token; save the project address from the address bar instead (without ?__lovable_token= or similar)'
   }
   return null
 }
@@ -222,17 +236,47 @@ export function demoLinkProblem(url) {
  * (its accessible name), because a builder's upgrade dialog or an embedded
  * checkout does not change the page address.
  *
- * Send and submit are here too: the Site Maker sends its message to a builder
- * with the Return key, so it never needs a button with those words.
+ * Send and submit are here too: in general an agent sends with the Return
+ * key. A site builder that needs its send button gets ONE narrow exception
+ * below. API keys, Google Drive, Remix, Copy app and a builder's Database tab
+ * are the owner's too: each adds a key, an integration or a second project.
  */
 const OWNER_ONLY_LABEL =
-  /\b(upgrade|buy|purchase|subscribe|subscription|pay|payment|checkout|billing|credits?|top[ -]?up|pricing|publish|deploy|go live|share|invite|sign ?in|log ?in|sign ?up|register|connect|supabase|github|delete|remove project|transfer|write a review|reviews?|rate|rating|suggest an edit|edit|post|submit|send|save|follow|report|claim this business|add a photo|reply)\b/i
+  /\b(upgrade|buy|purchase|subscribe|subscription|pay|payment|checkout|billing|credits?|top[ -]?up|pricing|publish|deploy|go live|share|invite|sign ?in|log ?in|sign ?up|register|connect|supabase|github|delete|remove project|transfer|write a review|reviews?|rate|rating|suggest an edit|edit|post|submit|send|save|follow|report|claim this business|add a photo|reply|api ?keys?|drive|remix|copy app|database)\b/i
 
-export function labelProblem(label) {
+/**
+ * The only owner-only labels an agent may press: one per site builder, the
+ * exact button that sends its prompt, on that builder's own site, and only
+ * for the Site Maker (as a background job, whose browser knows it is the Site
+ * Maker). Looked at on 2026-12-03: AI Studio's button is "Send", Bolt's is
+ * "Send message". Lovable takes the Return key, so it needs none.
+ */
+export const BUTTON_EXCEPTIONS = Object.freeze([
+  Object.freeze({ agent: 'site-maker', host: 'aistudio.google.com', role: 'button', name: 'Send' }),
+  Object.freeze({ agent: 'site-maker', host: 'bolt.new', role: 'button', name: 'Send message' }),
+])
+
+/** The role and accessible name of the element a read_page line describes: `button "Send" [ref_13]`. */
+export function controlOf(label) {
+  const m = /^\s*([a-z]+)\s+"([^"]*)"/i.exec(String(label ?? ''))
+  return m ? { role: m[1].toLowerCase(), name: m[2] } : null
+}
+
+/**
+ * Why an agent may not press this control, or null. `host` is the page's
+ * host and `agent` the helper asking (null for JARVIS himself): only a
+ * listed exception, exactly, opens an owner-only label.
+ */
+export function labelProblem(label, { host = null, agent = null } = {}) {
   const m = OWNER_ONLY_LABEL.exec(String(label ?? ''))
-  return m
-    ? `"${m[0]}" is a control only the owner uses (spending, publishing, signing in, integrations, or speaking publicly in the owner's name)`
-    : null
+  if (!m) return null
+  const control = controlOf(label)
+  const h = normalHost(host ?? '').replace(/^www\./, '')
+  const allowed =
+    control &&
+    BUTTON_EXCEPTIONS.some((e) => e.agent === agent && e.host === h && e.role === control.role && e.name === control.name)
+  if (allowed) return null
+  return `"${m[0]}" is a control only the owner uses (spending, publishing, signing in, integrations, or speaking publicly in the owner's name)`
 }
 
 /** A run of 13 to 19 digits, with spaces or dashes between them. */

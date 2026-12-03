@@ -27,6 +27,7 @@ import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTall
 import { NAVIGATE_TOOL, createJobRunner, jobsServer } from './jobs.mjs'
 import { NAVIGATE_SITES, actSitesFrom, navigateProblem } from './browser-scope.mjs'
 import { startDailyBackups } from './backup.mjs'
+import { BUILDERS, builderStatus } from './builders.mjs'
 import { saveExchange } from './conversations.mjs'
 import { onRefusal, recentRefusals, reportRefusal } from './refusals.mjs'
 import {
@@ -35,6 +36,7 @@ import {
   MAIN_MODELS,
   actSitesNow,
   agentsNow,
+  builderOrderNow,
   currentSettings,
   updateSettings,
   useSettingsFile,
@@ -542,6 +544,14 @@ browser or a web page:
   \`start_job\` with kind "daily". It runs in the background, step by step, with
   the exact limits from the plan, and nothing is sent or published by it. Tell the
   owner it has started and that they can keep talking.
+- "Build the demo for <lead>": call \`start_demo\` with the lead's id. It checks the lead
+  (do not contact, a mobile number, details and photos) and picks the first site
+  builder with quota (Google AI Studio, Lovable, Bolt, then our own). If it refuses,
+  say exactly what is missing. If it built with our own builder, say so. Otherwise
+  start the background job it describes (agent site-maker) and tell the owner which
+  builder it is in. When a builder runs out, the Site Maker switches to the next one
+  on its own; pass on its one-sentence switch message. Nothing is ever published
+  from a builder.
 - Long work in general (a lead search, details for many leads, a Lovable build)
   goes to \`start_job\` with kind "helper", the helper's name and an exact task.
   Quick things (a list, one demo from our builder, one draft) stay with the Agent
@@ -1331,6 +1341,9 @@ const JOBS = HAS_AGENTS
                 actSites: actSitesNow(ACT_SITES),
                 // A job's browser goes only where its helper may (none if unlisted).
                 navigateSites: NAVIGATE_SITES[agent] ?? [],
+                // ...and knows which helper it is, for that helper's narrow
+                // button exceptions (the Site Maker's send button per builder).
+                agent,
               }),
             }
           : {}),
@@ -1921,7 +1934,17 @@ wss.on('connection', (socket) => {
           helpers: Object.fromEntries(Object.entries(PROJECT_AGENTS).map(([n, a]) => [n, { model: a.model ?? 'sonnet', description: a.description }])),
           defaultActSites: ACT_SITES,
           hardDailyFirstMessages: HARD_DAILY_FIRST_MESSAGES,
+          builderNames: Object.fromEntries(Object.entries(BUILDERS).map(([k, b]) => [k, b.name])),
         },
+        // Each demo builder in the owner's order: available, or out of quota
+        // until when (builders.mjs).
+        builders: (() => {
+          try {
+            return builderStatus(sharedDatabase(PROJECT_DIR), builderOrderNow())
+          } catch {
+            return []
+          }
+        })(),
         refusals: recentRefusals(20),
       })
     }

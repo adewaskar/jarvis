@@ -23,6 +23,15 @@ import { NAVIGATE_SITES, navigateProblem } from './browser-scope.mjs'
 
 /** The browser tool that opens a page (chrome.mjs). */
 export const NAVIGATE_TOOL = 'mcp__jarvis_chrome__chrome_navigate'
+
+/**
+ * How many steps a helper gets in one job. The Site Maker needs far more than
+ * the rest: one build is a dozen waits of half a minute plus reading the
+ * builder's code afterwards, and the first live run ran out at 80 just after
+ * the builder had finished, before the honesty check.
+ */
+export const MAX_TURNS = Object.freeze({ 'site-maker': 200, default: 80 })
+export const maxTurnsFor = (agent) => MAX_TURNS[agent] ?? MAX_TURNS.default
 import { dailyPlan, dailyPlanText } from './daily.mjs'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
@@ -147,25 +156,36 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
       strictMcpConfig: true,
       persistSession: false,
       permissionMode: 'default',
-      maxTurns: 80,
+      maxTurns: maxTurnsFor(agentName),
     })
     running.stop = () => q.interrupt?.()
-    for await (const msg of q) {
-      if (msg.type === 'assistant') {
-        tally.add(msg.message, agentName)
-        for (const block of msg.message?.content ?? []) {
-          if (block.type === 'tool_use') onStep(describe(block.name, agentName) ?? block.name)
-          if (block.type === 'text' && block.text?.trim()) report = block.text.trim()
+    // The SDK can end a run by throwing (measured on the first live Site
+    // Maker job: "Reached maximum number of turns (80)") instead of yielding
+    // a result. The tokens counted so far are still recorded, then the error
+    // goes on: a job that used the owner's quota never shows as free.
+    let thrown = null
+    try {
+      for await (const msg of q) {
+        if (msg.type === 'assistant') {
+          tally.add(msg.message, agentName)
+          for (const block of msg.message?.content ?? []) {
+            if (block.type === 'tool_use') onStep(describe(block.name, agentName) ?? block.name)
+            if (block.type === 'text' && block.text?.trim()) report = block.text.trim()
+          }
+        }
+        if (msg.type === 'result') {
+          result = msg
+          if (msg.subtype === 'success' && msg.result) report = String(msg.result).trim()
         }
       }
-      if (msg.type === 'result') {
-        result = msg
-        if (msg.subtype === 'success' && msg.result) report = String(msg.result).trim()
-      }
+    } catch (err) {
+      thrown = err
     }
     const { byModel } = turnUsage(null, result ?? {})
     const split = splitCost(byModel, tally.rows())
-    const used = recordTurn(db(), { prompt: `[job ${job.id}] ${job.title}`, outcome: result?.subtype ?? 'stopped', byModel, agents: split })
+    const outcome = result?.subtype ?? (thrown ? 'error' : 'stopped')
+    const used = recordTurn(db(), { prompt: `[job ${job.id}] ${job.title}`, outcome, byModel, agents: split })
+    if (thrown) throw Object.assign(new Error(String(thrown?.message ?? thrown)), { cost: used.cost, tokens: used.tokens, report })
     if (result && result.subtype !== 'success') throw Object.assign(new Error(`the ${agentName} helper stopped (${result.subtype})`), { cost: used.cost, report })
     return { report, cost: used.cost, tokens: used.tokens }
   }
