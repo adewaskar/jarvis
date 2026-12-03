@@ -158,6 +158,54 @@ export function backendSignals(path, code) {
 }
 
 /**
+ * Splits a read's server findings into what the demo really uses and what
+ * only sits in a builder's template. Owner's rule (2026-12-03): only used
+ * files count.
+ *
+ * - App files (anything that is not a declaration file below) count in full,
+ *   and so do server files and folders, which would be deployed.
+ * - package.json counts for a library only if an app file imports it.
+ * - An .env file counts only if an app file reads a key or an environment
+ *   variable.
+ * - Build config (vite.config.*, *.config.*, tsconfig, metadata.json) reading
+ *   process.env is build-time only and does not count.
+ *
+ * Returns { used: [{ p, why }], unused: [{ p, why }] }; nothing is dropped.
+ */
+export function usedServerParts(server) {
+  const list = Array.isArray(server) ? server : []
+  const kindOf = (p) => {
+    const x = String(p).toLowerCase()
+    if (/(^|\/)package\.json$/.test(x)) return 'package'
+    if (/(^|\/)\.env(\.|$)/.test(x)) return 'env'
+    if (/\.config\.[a-z]+$|(^|\/)tsconfig[^/]*$|(^|\/)metadata\.json$/.test(x)) return 'config'
+    return 'app'
+  }
+  const pathReason = /^a (server file|server folder|Prisma database schema)$/
+  const appReasons = list.filter((f) => kindOf(f.p) === 'app').flatMap((f) => f.why)
+  const appLibs = new Set(appReasons.filter((w) => w.startsWith('uses ')).map((w) => w.slice(5)))
+  const appReadsEnv = appReasons.some((w) => w.startsWith('reads '))
+  const used = []
+  const unused = []
+  for (const f of list) {
+    const kind = kindOf(f.p)
+    const keep = []
+    const skip = []
+    for (const w of f.why) {
+      const counts =
+        kind === 'app' ||
+        pathReason.test(w) ||
+        (kind === 'package' && w.startsWith('uses ') && appLibs.has(w.slice(5))) ||
+        (kind === 'env' && appReadsEnv)
+      ;(counts ? keep : skip).push(w)
+    }
+    if (keep.length) used.push({ p: f.p, why: keep })
+    if (skip.length) unused.push({ p: f.p, why: skip })
+  }
+  return { used, unused }
+}
+
+/**
  * The part of the read sent back per call. The browser extension cuts a
  * script's reply at about 1,200 characters (found on the first live read).
  */

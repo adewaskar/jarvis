@@ -571,6 +571,7 @@ export function memoryServer(dir, { previewBase = null } = {}) {
               )
             }
             parts.push(r.clean ? `Claims check on ${r.source}: clean.` : `Checked ${r.source}. Flagged to the owner (flag ${r.flagId}): ${r.summary}`)
+            if (r.unusedServer) parts.push(`Not counted (template files the app does not use; mention them in your report): ${r.unusedServer}`)
             return text(parts.join('\n'))
           } catch (err) {
             return text(`The demo could not be checked: ${err.message}`)

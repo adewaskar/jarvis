@@ -14,7 +14,7 @@ import { BUILDERS, builderStatus, markOutOfQuota, nextBuilder, projectName, quot
 import { builderBrief } from './sitebrief.mjs'
 import { demoLinkProblem } from './browser-scope.mjs'
 import { claimsReport } from './claims.mjs'
-import { codeReadText, lastCodeRead } from './codeview.mjs'
+import { codeReadText, lastCodeRead, usedServerParts } from './codeview.mjs'
 import { flagForOwner } from './inbox.mjs'
 
 /** At least this many listing photos: a demo without the place's own photos is not worth showing. */
@@ -150,6 +150,7 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
   if (!lead) return { ok: false, reason: 'there is no lead with that id' }
   let source = 'the text passed in'
   let server = []
+  let unused = []
   if (!String(text ?? '').trim()) {
     // The Code view read (chrome_code_text), and only of this lead's project:
     // the builder's page title carries the project name we gave it.
@@ -160,7 +161,9 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
       return { ok: false, reason: `the last Code view read was of "${read.title}", not of "${expected}"` }
     }
     text = codeReadText(read)
-    server = Array.isArray(read.server) ? read.server : []
+    const parts = usedServerParts(read.server)
+    server = parts.used
+    unused = parts.unused
     if (!text.trim() && !server.length) return { ok: false, reason: 'the Code view read found no visible text, so nothing could be checked: tell the owner' }
     source = `${read.files} files from the Code view`
   }
@@ -183,6 +186,11 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
   }
   if (notes.length) {
     db.prepare("UPDATE demos SET note = ? WHERE business_id = ? AND template = ? AND state IN ('started', 'built')").run(notes.join(' | ').slice(0, 1000), lead.id, builder)
+  } else {
+    // A clean check clears only what an earlier check wrote, never other notes.
+    db.prepare(
+      "UPDATE demos SET note = NULL WHERE business_id = ? AND template = ? AND state IN ('started', 'built') AND (note LIKE 'Not static:%' OR note LIKE 'Claims check:%')",
+    ).run(lead.id, builder)
   }
   return {
     ok: true,
@@ -193,6 +201,8 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
     static: !notStatic,
     notStatic,
     staticFlagId,
+    // Template files the app does not use: not counted, but still reported.
+    unusedServer: unused.length ? unused.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ') : null,
     source,
   }
 }

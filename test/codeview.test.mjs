@@ -12,6 +12,7 @@ import { PRAISE } from '../bridge/praise.mjs'
 import {
   CODE_VIEW_HOSTS,
   backendSignals,
+  usedServerParts,
   codeReadText,
   codeViewScript,
   forgetCodeReads,
@@ -323,4 +324,33 @@ test('a demo with server parts is refused as not static, flagged to the owner, a
   assert.equal(fin.ok, false)
   assert.match(fin.reason, /not a static front-end/)
   assert.equal(db.prepare('SELECT state FROM demos WHERE business_id = ?').get(id).state, 'started')
+})
+
+test('only server parts the app uses count: template files alone do not make a demo "not static"', async () => {
+  // Exactly what lead 7's AI Studio project had: template files only.
+  const template = [
+    { p: '/.env.example', why: ['an environment file', 'reads GEMINI_API_KEY'] },
+    { p: '/package.json', why: ['uses @google/genai'] },
+    { p: '/vite.config.ts', why: ['reads process.env.DISABLE_HMR'] },
+  ]
+  const a = usedServerParts(template)
+  assert.deepEqual(a.used, [])
+  assert.equal(a.unused.length, 3, 'nothing is dropped from the report')
+  // Once an app file imports the library and reads the key, all of it counts (not the build config).
+  const b = usedServerParts([...template, { p: '/src/services/gemini.ts', why: ['uses @google/genai', 'reads process.env.GEMINI_API_KEY'] }])
+  assert.deepEqual(b.used.map((f) => f.p), ['/.env.example', '/package.json', '/src/services/gemini.ts'])
+  assert.deepEqual(b.unused.map((f) => f.p), ['/vite.config.ts'])
+  // A server file or folder always counts, used or not.
+  assert.deepEqual(usedServerParts([{ p: '/api/menu.ts', why: ['a server folder'] }]).used.length, 1)
+
+  forgetCodeReads()
+  const { db, id, dir } = setup()
+  const now = new Date('2026-12-03T10:00:00')
+  await startDemo(db, dir, id, { order: ['aistudio'], now })
+  rememberCodeRead('aistudio.google.com', { title: `${id} Kopi Senja demo | Google AI Studio`, files: 27, server: template, read: [{ p: '/src/App.tsx', s: ['Kopi Senja'] }] }, now.getTime())
+  const r = checkBuiltDemo(db, { lead_id: id, builder: 'aistudio' }, now)
+  assert.equal(r.static, true)
+  assert.equal(r.staticFlagId, null)
+  assert.match(r.unusedServer, /\.env\.example.*package\.json.*vite\.config\.ts/)
+  assert.equal(finishDemo(db, { lead_id: id, builder: 'aistudio', project_url: 'https://aistudio.google.com/apps/abc', project_name: `${id} Kopi Senja demo` }, now).ok, true)
 })
