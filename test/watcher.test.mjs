@@ -26,6 +26,7 @@ import {
   scriptReply,
 } from '../bridge/screens.mjs'
 import { MIN_WINDOW_HEIGHT, TALL_WAIT_MS, TOO_SMALL, WINDOW_HEIGHT_SCRIPT, waitForTallWindow } from '../bridge/watcher.mjs'
+import { briefArrival, briefSent, chatPart, putBrief, putBriefScript } from '../bridge/watcher.mjs'
 import { PREVIEW_SCROLL, PREVIEW_STATE_SCRIPT, WATCH_LIMIT_MS, afterBrief, checkGap, judge, ownScreens, projectAddress, readyLine, tabInfo, titleName, watchBuild } from '../bridge/watcher.mjs'
 
 const NOW = new Date('2026-12-03T10:00:00')
@@ -519,4 +520,145 @@ test('the approval screen lists each built demo with its screenshots, builder, p
   const card = ui.slice(ui.indexOf('function DemoCard'))
   assert.doesNotMatch(card, /<button|WhatsApp|publish\(/i)
   assert.match(card, /Open project/)
+})
+
+// The lead 6 run (2026-12-03): Lovable got only the brief's first paragraph and asked a question.
+const lovablePage = (brief, tip) => `Title: Lovable
+---
+Local Business Showcase
+Response ready
+
+${brief.split('\n')[0]}
+
+Today at 10:13 PM
+Asked which real local business to build the demo for
+
+I'll hold off on building until you tell me which real local business this is for.
+
+Today at 10:13 PM
+Which real local business is this for, and where is it located?
+2
+2 questions waiting
+Your answer…
+
+Skip
+Submit
+Get notified when Lovable finishes
+
+Turn on notifications
+Not now
+Ask Lovable...
+
+Build
+Loading preview
+${tip}
+Chat
+Publish`
+// As AI Studio shows a sent brief: markdown, so list numbers and bullets are gone.
+const markdownPage = (brief) => 'Gemini\n' + brief.split('\n').map((l) => l.replace(/^\s*(?:\d+[a-z]?\.|-)\s+/, '')).join('\n\n') + '\nRunning for 12s'
+
+test('a brief that did not arrive whole is told apart from one shown as markdown', () => {
+  const { db, id } = setup()
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(id)
+  const brief = builderBrief(lead, 'lovable').brief
+  assert.equal(briefArrival(markdownPage(brief), brief).verdict, 'whole')
+  const cut = briefArrival(chatPart(lovablePage(brief, 'Add payments to your app')), brief)
+  assert.equal(cut.verdict, 'cut')
+  assert.equal(cut.found, 1)
+  assert.ok(cut.total > 20)
+  assert.equal(briefArrival('Lovable dashboard', brief).verdict, 'unknown')
+})
+
+test("Lovable's question form is a question, and its rotating tips and stuck preview are not work", () => {
+  const { db, id } = setup()
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(id)
+  const brief = builderBrief(lead, 'lovable').brief
+  const a = lovablePage(brief, 'Explore ideas in Chat')
+  const b = lovablePage(brief, 'Add payments to your app')
+  assert.equal(chatPart(a), chatPart(b), 'only the chat is compared')
+  const j = judge({ pageText: a, brief, preview: false, busy: false }, { lastText: null, same: 0, seenWork: false })
+  assert.equal(j.verdict, 'question')
+  assert.equal(j.words, 'Which real local business is this for, and where is it located?')
+  // "Loading preview" after "Response ready" is not work; without it, it is.
+  const stuck = `${brief}\nResponse ready\nAll done.\nLoading preview`
+  const s1 = judge({ pageText: stuck, brief, preview: true, busy: false }, { lastText: stuck, same: 1, seenWork: true })
+  assert.equal(s1.verdict, 'ready')
+  const loading = `${brief}\nWriting the pages.\nLoading preview`
+  assert.equal(judge({ pageText: loading, brief, preview: true, busy: false }, { lastText: loading, same: 1, seenWork: true }).verdict, 'working')
+})
+
+test('the watcher stops and says so when the brief did not arrive whole, and answers nothing', async () => {
+  forgetCodeReads()
+  const { dir, db, id } = setup()
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(id)
+  const brief = builderBrief(lead, 'lovable').brief
+  const page = lovablePage(brief, 'Add payments to your app')
+  const { browser, calls } = fakeBrowser({ tabId: 51, title: 'Lovable', url: 'https://lovable.dev/projects/p1', texts: [page], preview: false })
+  const c = clock()
+  const r = await watchBuild({ db, projectDir: dir, browser, sleep: c.sleep, now: c.now, random: () => 0.5, order: ['lovable'] }, { leadId: id, builder: 'lovable', tabId: 51 })
+  assert.equal(r.failed, true)
+  assert.match(r.report, /did not arrive whole in Lovable.*only 1 of \d+ lines.*Lovable then asked: "Which real local business is this for/)
+  assert.match(r.speak, /did not arrive whole in Lovable, sir/)
+  assert.ok(!calls.some((x) => x.name === 'navigate' || (x.name === 'computer' && ['left_click', 'type', 'key'].includes(x.args.action))), 'nothing touched')
+})
+
+test('put_brief puts the whole brief in from code, unsent, only on the builder\'s own site', async () => {
+  const { db, id } = setup()
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(id)
+  const brief = builderBrief(lead, 'lovable').brief
+  const script = putBriefScript(brief)
+  assert.match(script, /^await \(async \(text\) =>/)
+  assert.ok(script.endsWith(`})(${JSON.stringify(brief)})`), 'the brief from code, exactly')
+  const code = script.slice(0, script.lastIndexOf('})('))
+  // AI Studio's box is contenteditable="plaintext-only" (live, 2026-12-03); Lovable's and Bolt's "true".
+  assert.ok(code.includes(`[contenteditable]:not([contenteditable="false"])`))
+  assert.doesNotMatch(code, /KeyboardEvent|keydown|Enter|\.click\(|submit|requestSubmit|fetch\(|location/, 'never sends anything')
+  const make = (url, answer) => {
+    const calls = []
+    const browser = async (name, args) => {
+      calls.push({ name, args })
+      if (name === 'tabs_context_mcp') return reply(JSON.stringify({ availableTabs: [{ tabId: 51, title: 'Lovable', url }] }))
+      if (name === 'javascript_tool') return reply(`JARVIS<<${JSON.stringify(answer)}>>JARVIS`)
+      if (name === 'get_page_text') return reply(answer.page)
+      throw new Error(`unexpected ${name}`)
+    }
+    return { browser, calls }
+  }
+  const good = make('https://lovable.dev/projects/p1', { ok: true, chars: 5000, want: 5000 })
+  const r = await putBrief({ db, browser: good.browser }, { leadId: id, builder: 'lovable', tabId: 51 })
+  assert.equal(r.ok, true, r.message)
+  assert.match(r.message, /whole brief .* not sent yet/)
+  assert.equal(good.calls.find((c) => c.name === 'javascript_tool').args.text, script)
+  const elsewhere = make('https://evil.example/lovable.dev', { ok: true })
+  const w = await putBrief({ db, browser: elsewhere.browser }, { leadId: id, builder: 'lovable', tabId: 51 })
+  assert.equal(w.ok, false)
+  assert.match(w.message, /not on Lovable/)
+  assert.ok(!elsewhere.calls.some((c) => c.name === 'javascript_tool'), 'nothing run on another site')
+  const partial = make('https://lovable.dev/projects/p1', { ok: false, chars: 120, want: 5000 })
+  assert.match((await putBrief({ db, browser: partial.browser }, { leadId: id, builder: 'lovable', tabId: 51 })).message, /did not go into the box whole.*Do not send it/)
+  const full = make('https://lovable.dev/projects/p1', { problem: 'the prompt box already has text in it: nothing was added' })
+  assert.match((await putBrief({ db, browser: full.browser }, { leadId: id, builder: 'lovable', tabId: 51 })).message, /Nothing was put in: the prompt box already has text/)
+})
+
+test('brief_sent says plainly whether the whole brief arrived', async () => {
+  const { db, id } = setup()
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(id)
+  const ask = async (builder, url, title, page) => {
+    const browser = async (name) => {
+      if (name === 'tabs_context_mcp') return reply(JSON.stringify({ availableTabs: [{ tabId: 9, title, url }] }))
+      if (name === 'get_page_text') return reply(page)
+      throw new Error(`unexpected ${name}`)
+    }
+    return briefSent({ db, browser }, { leadId: id, builder, tabId: 9 })
+  }
+  const ai = builderBrief(lead, 'aistudio')
+  const whole = await ask('aistudio', 'https://aistudio.google.com/apps/x', `${ai.projectName} | Google AI Studio`, markdownPage(ai.brief))
+  assert.equal(whole.ok, true)
+  assert.match(whole.message, /whole brief reached Google AI Studio.*Now call watch_build/)
+  const lv = builderBrief(lead, 'lovable').brief
+  const cut = await ask('lovable', 'https://lovable.dev/projects/p1', 'Lovable', lovablePage(lv, 'tip'))
+  assert.equal(cut.ok, false)
+  assert.match(cut.message, /did NOT arrive whole in Lovable: only 1 of \d+ lines.*do not call watch_build/)
+  const none = await ask('lovable', 'https://lovable.dev/projects/p1', 'Lovable', 'Loading…')
+  assert.match(none.message, /not in Lovable's chat yet/)
 })

@@ -25,7 +25,7 @@ import { memoryServer, sharedDatabase } from './memory.mjs'
 import { approvalAction, approvalsState } from './approvals.mjs'
 import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
 import { NAVIGATE_TOOL, createJobRunner, jobsServer, watchServer } from './jobs.mjs'
-import { ownScreens, watchBuild } from './watcher.mjs'
+import { briefSent, ownScreens, putBrief, watchBuild } from './watcher.mjs'
 import { NAVIGATE_SITES, actSitesFrom, navigateProblem } from './browser-scope.mjs'
 import { startDailyBackups } from './backup.mjs'
 import { BUILDERS, builderStatus } from './builders.mjs'
@@ -1406,7 +1406,15 @@ const JOBS = HAS_AGENTS
             }
           : {}),
         // The Site Maker hands each build to the build watcher.
-        ...(agent === 'site-maker' ? { jarvis_watch: watchServer(JOBS, { leadName: leadNameOf }) } : {}),
+        ...(agent === 'site-maker'
+          ? {
+              jarvis_watch: watchServer(JOBS, {
+                leadName: leadNameOf,
+                putBrief: (task) => putBrief(watchDeps(), task),
+                briefSent: (task) => briefSent(watchDeps(), task),
+              }),
+            }
+          : {}),
       }),
       policyHook: enforcePolicy,
       broadcast: broadcastJob,

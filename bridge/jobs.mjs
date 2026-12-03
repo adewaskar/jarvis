@@ -406,7 +406,7 @@ export function jobsServer(runner, { agentNames }) {
  * waiting and spending steps. The watcher only reads the tab until the build
  * is finished; see watcher.mjs.
  */
-export function watchServer(runner, { leadName = () => null } = {}) {
+export function watchServer(runner, { leadName = () => null, putBrief = null, briefSent = null } = {}) {
   const text = (t) => ({ content: [{ type: 'text', text: t }] })
   return createSdkMcpServer({
     name: 'jarvis_watch',
@@ -433,6 +433,38 @@ export function watchServer(runner, { leadName = () => null } = {}) {
           return text(`The build watcher (job ${r.id}) takes it from here${r.queued ? ' once this job ends' : ''}. Leave the tab open, report briefly and end.`)
         },
       ),
+      // For the Site Maker only: the brief goes in by code, whole and unsent,
+      // and what arrived is checked before the watcher takes over.
+      ...(putBrief
+        ? [
+            tool(
+              'put_brief',
+              "Put the lead's whole brief into the builder's prompt box at once (from code, exactly as " +
+                'builder_brief gives it), without sending it. Click the prompt box first. Never type the brief.',
+              {
+                lead_id: z.union([z.number(), z.string()]),
+                builder: z.enum(['aistudio', 'lovable', 'bolt']),
+                tab_id: z.union([z.number(), z.string()]),
+              },
+              async ({ lead_id: leadId, builder, tab_id: tabId }) => text((await putBrief({ leadId, builder, tabId })).message),
+            ),
+          ]
+        : []),
+      ...(briefSent
+        ? [
+            tool(
+              'brief_sent',
+              'After sending: checks that the whole brief reached the builder\'s chat and shows the ' +
+                "tab's title. Report what it says; never claim the brief arrived unless it says so.",
+              {
+                lead_id: z.union([z.number(), z.string()]),
+                builder: z.enum(['aistudio', 'lovable', 'bolt']),
+                tab_id: z.union([z.number(), z.string()]),
+              },
+              async ({ lead_id: leadId, builder, tab_id: tabId }) => text((await briefSent({ leadId, builder, tabId })).message),
+            ),
+          ]
+        : []),
     ],
   })
 }

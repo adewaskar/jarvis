@@ -26,6 +26,49 @@ import { builderOutOfQuota, checkBuiltDemo, finishDemo } from './demostart.mjs'
 import { PHONE_HEIGHT, PHONE_UNDO_SCRIPT, PHONE_WIDTH, SHOTS, pngFromReply, phoneViewScript, saveScreens, scriptReply, leadFolderName } from './screens.mjs'
 
 export const WATCH_LIMIT_MS = 12 * 60_000
+
+/**
+ * The fixed script that puts the whole brief into the builder's prompt box at
+ * once, as a paste, and never sends it: typing it sent Lovable only the first
+ * paragraph, because a line break is Return there. Uses the focused text box,
+ * or the only one on the page; refuses a box that already has text. Returns
+ * "JARVIS<<{ok, chars, want}>>JARVIS" or a problem.
+ */
+export function putBriefScript(brief) {
+  return `await (async (text) => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const out = (o) => 'JARVIS<<' + JSON.stringify(o) + '>>JARVIS'
+  const visible = (e) => { const r = e.getBoundingClientRect(); return r.width > 40 && r.height > 15 }
+  const editable = (e) => e && (e.tagName === 'TEXTAREA' || e.isContentEditable)
+  let box = editable(document.activeElement) ? document.activeElement : null
+  if (box && box.isContentEditable) box = box.closest('[contenteditable]:not([contenteditable="false"])') || box
+  if (!box) {
+    const all = [...document.querySelectorAll('textarea, [contenteditable]:not([contenteditable="false"])')].filter(visible)
+    if (all.length !== 1) return out({ problem: all.length ? 'there is more than one text box: click the prompt box first' : 'there is no prompt box on this page' })
+    box = all[0]
+  }
+  const current = () => (box.tagName === 'TEXTAREA' ? box.value : box.innerText) || ''
+  if (current().trim()) return out({ problem: 'the prompt box already has text in it: nothing was added' })
+  box.focus()
+  if (box.tagName === 'TEXTAREA') {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    set.call(box, text)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  } else {
+    const data = new DataTransfer()
+    data.setData('text/plain', text)
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    await wait(400)
+    if (!current().trim()) document.execCommand('insertText', false, text)
+  }
+  await wait(600)
+  const flat = (s) => s.replace(/\\s+/g, ' ').trim()
+  const got = flat(current())
+  const want = flat(text)
+  const whole = got.includes(want.slice(0, 80)) && got.includes(want.slice(-80))
+  return out({ ok: whole, chars: got.length, want: want.length })
+})(${JSON.stringify(String(brief))})`
+}
 /** Between checks: 20 to 30 seconds. */
 export const checkGap = (random = Math.random) => 20_000 + Math.floor(random() * 10_000)
 
@@ -39,7 +82,41 @@ export const SIGNS = Object.freeze({
   quota: /out of (credits|tokens|quota)|ran out of credits|no credits left|quota (exceeded|reached|limit)|rate limit|resource[_ ]exhausted|daily (token )?limit|token limit|limit reached|upgrade (to|your plan) to continue|\b429\b/i,
   error: /something went wrong|an error (occurred|has occurred)|failed to (generate|build|compile|start|load|run)|build failed|internal (server )?error|unexpected error|please try again/i,
   question: /\?\s*$|would you like|do you want|should i\b|shall i\b|let me know (if|which|whether)|can you (confirm|clarify|tell me)|please (confirm|clarify|choose|provide)/i,
+  // A builder's own question form, waiting for an answer (Lovable, first live run 2026-12-03).
+  waiting: /\b\d+ questions? waiting\b|\bYour answer(?:…|\.\.\.)/i,
+  // A builder saying its reply is complete (Lovable).
+  replied: /\bResponse ready\b/,
 })
+
+/**
+ * The chat part of a builder page: Lovable's text after its chat (the
+ * notification offer, the prompt box, rotating tips such as "Add payments to
+ * your app") changes on every look, so it is cut off before comparing.
+ */
+export function chatPart(pageText) {
+  const text = String(pageText ?? '')
+  const cuts = [/\nGet notified when Lovable finishes\b/, /\nAsk Lovable(?:\.\.\.|…)/].map((re) => text.search(re)).filter((i) => i >= 0)
+  return cuts.length ? text.slice(0, Math.min(...cuts)) : text
+}
+
+/** A brief or page line without list numbers, bullets and markdown, as builders show it. */
+const plainLine = (s) => String(s).replace(/^\s*(?:\d+[a-z]?\.|[-*•>]|#+)\s+/gm, '').replace(/[*`#>]/g, '').replace(/\s+/g, ' ').trim()
+
+/**
+ * Did the whole brief reach the builder's chat? Compares the brief's lines
+ * (not the photo and link addresses, which builders show differently) with the
+ * page. 'whole': at least 90% are there (AI Studio showed 44 of 45 on the
+ * lead 6 run); 'cut': the first line is there but not the rest (Lovable showed
+ * 1 of 45: the first line break had sent it); 'unknown': the brief is not on
+ * the page at all. Returns { verdict, found, total }.
+ */
+export function briefArrival(pageText, brief) {
+  const lines = String(brief ?? '').split('\n').map(plainLine).filter((l) => l.length >= 20 && !/https?:\/\//.test(l))
+  const page = String(pageText ?? '').split('\n').map(plainLine).join(' ')
+  const found = lines.filter((l) => page.includes(l)).length
+  if (!lines.length || !page.includes(lines[0])) return { verdict: 'unknown', found, total: lines.length }
+  return { verdict: found >= Math.ceil(lines.length * 0.9) ? 'whole' : 'cut', found, total: lines.length }
+}
 
 /** The page text after the brief (the builder's own words), or the last part of the page. */
 export function afterBrief(pageText, brief) {
@@ -65,12 +142,21 @@ export const PREVIEW_STATE_SCRIPT = `await (async () => {
  * `state` carries what earlier checks saw: { lastText, same, seenWork }.
  */
 export function judge({ pageText, brief, preview, busy }, state) {
-  const own = afterBrief(pageText, brief)
+  const chat = chatPart(pageText)
+  const own = afterBrief(chat, brief)
   const end = own.slice(-600)
-  const same = state.lastText !== null && state.lastText === pageText
-  const working = busy || SIGNS.working.test(end)
-  const next = { lastText: pageText, same: same ? state.same + 1 : 0, seenWork: state.seenWork || working || (state.lastText !== null && !same) }
+  const same = state.lastText !== null && state.lastText === chat
+  // "Loading preview" stays up when nothing was built: once the builder says
+  // its reply is ready, it no longer counts as working.
+  const sign = end.match(SIGNS.working)?.[0]
+  const working = busy || Boolean(sign && !(sign === 'Loading preview' && SIGNS.replied.test(own)))
+  const next = { lastText: chat, same: same ? state.same + 1 : 0, seenWork: state.seenWork || working || (state.lastText !== null && !same) }
   if (SIGNS.quota.test(own)) return { verdict: 'quota', words: own.match(SIGNS.quota)[0], state: next }
+  if (SIGNS.waiting.test(own)) {
+    // The builder's own question form: it is waiting, whatever else shows.
+    const q = own.split('\n').map((l) => l.trim()).filter((l) => /\?$/.test(l)).pop()
+    return { verdict: 'question', words: (q ?? own.match(SIGNS.waiting)[0]).slice(-200), state: next }
+  }
   if (!working && SIGNS.error.test(own)) return { verdict: 'error', words: own.match(SIGNS.error)[0], state: next }
   if (!working && preview && next.same >= 1 && next.seenWork) return { verdict: 'ready', state: next, asked: SIGNS.question.test(end.slice(-400)) }
   if (!working && !preview && next.same >= 2 && next.seenWork && SIGNS.question.test(end.slice(-400))) {
@@ -206,6 +292,59 @@ export async function waitForTallWindow({ browser, sleep, now = () => Date.now()
 const tooSmallProblem = (h) =>
   `Chrome's window was ${h} px tall, under the ${MIN_WINDOW_HEIGHT} px phone screenshots need, and was not made taller within 2 minutes, so no pictures were saved.`
 
+/** Is this tab on the builder's own site? Returns its info, or a reason. */
+async function builderTab(browser, builder, tabId) {
+  const b = BUILDERS[builder]
+  if (!b?.host) return { problem: 'that is not a site builder' }
+  const tab = tabInfo(await browser('tabs_context_mcp', {}), tabId)
+  if (!tab) return { problem: 'that tab is not open' }
+  let host = null
+  try {
+    host = new URL(tab.url).hostname
+  } catch {
+    host = null
+  }
+  if (host !== b.host) return { problem: `that tab is not on ${b.name} (${b.host})` }
+  return { tab, b }
+}
+
+/**
+ * put_brief: the lead's brief, from code, into the builder's prompt box, unsent.
+ * Returns { ok, message }.
+ */
+export async function putBrief({ db, browser }, { leadId, builder, tabId }) {
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
+  if (!lead) return { ok: false, message: 'There is no lead with that id.' }
+  const where = await builderTab(browser, builder, tabId)
+  if (where.problem) return { ok: false, message: `Nothing was put in: ${where.problem}.` }
+  const { brief } = builderBrief(lead, builder)
+  const r = scriptReply(textOf(await browser('javascript_tool', { tabId: Number(tabId), action: 'javascript_exec', text: putBriefScript(brief) })))
+  if (!r) return { ok: false, message: 'The browser did not answer, so it is not known whether the brief is in the box. Look with a screenshot before anything else.' }
+  if (r.problem) return { ok: false, message: `Nothing was put in: ${r.problem}.` }
+  if (!r.ok) return { ok: false, message: `The brief did not go into the box whole (${r.chars} of ${r.want} characters). Do not send it: stop and tell the owner.` }
+  return { ok: true, message: `The whole brief (${r.want} characters) is in the ${where.b.name} prompt box, not sent yet. Send it now (Return, or the send button).` }
+}
+
+/**
+ * brief_sent: after sending, did the whole brief reach the builder's chat,
+ * and what is the project called there? Returns { ok, message }.
+ */
+export async function briefSent({ db, browser }, { leadId, builder, tabId }) {
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
+  if (!lead) return { ok: false, message: 'There is no lead with that id.' }
+  const where = await builderTab(browser, builder, tabId)
+  if (where.problem) return { ok: false, message: `Not checked: ${where.problem}.` }
+  const { brief, projectName: wanted } = builderBrief(lead, builder)
+  const a = briefArrival(chatPart(textOf(await browser('get_page_text', { tabId: Number(tabId) }))), brief)
+  const shown = titleName(where.tab.title)
+  const name = shown ? `The tab is titled "${where.tab.title}".` : 'The tab title does not show the project name yet.'
+  if (a.verdict === 'whole') return { ok: true, message: `The whole brief reached ${where.b.name} (${a.found} of ${a.total} lines found in its chat). ${name} Now call watch_build.` }
+  if (a.verdict === 'cut') {
+    return { ok: false, message: `The brief did NOT arrive whole in ${where.b.name}: only ${a.found} of ${a.total} lines are in its chat, so it was probably sent early. Do not resend or answer anything, do not call watch_build: stop and tell the owner exactly this. ${name}` }
+  }
+  return { ok: false, message: `The brief is not in ${where.b.name}'s chat yet (it may still be loading). Wait 10 seconds and call brief_sent once more; if it is still not there, stop and tell the owner. ${name} The project should be named "${wanted}".` }
+}
+
 /** The one sentence the owner hears. */
 export function readyLine({ name, builderName, check, screens, recorded }) {
   const parts = []
@@ -235,6 +374,8 @@ export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = ()
   let state = { lastText: null, same: 0, seenWork: false }
   let checks = 0
   let outcome = null
+  let cut = 0
+  let arrival = null
   for (;;) {
     if (cancelled()) return { failed: false, report: 'Stopped by the owner.', speak: null }
     if (now() - started > WATCH_LIMIT_MS) {
@@ -245,8 +386,21 @@ export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = ()
     const pageText = textOf(await browser('get_page_text', { tabId }))
     const frame = scriptReply(textOf(await browser('javascript_tool', { tabId, action: 'javascript_exec', text: PREVIEW_STATE_SCRIPT }))) ?? {}
     checks += 1
+    if (!arrival || arrival.verdict !== 'whole') {
+      arrival = briefArrival(chatPart(pageText), brief)
+      cut = arrival.verdict === 'cut' ? cut + 1 : 0
+    }
     const j = judge({ pageText, brief, preview: Boolean(frame.preview), busy: Boolean(frame.busy) }, state)
     state = j.state
+    // A cut brief: stop when seen twice, or at once if the builder already
+    // answered it (the cut, not its question, is what the owner needs to know).
+    if (cut >= 2 || (cut >= 1 && j.verdict !== 'working')) {
+      const asked = j.verdict === 'question' ? ` ${b.name} then asked: "${j.words}".` : ''
+      return stop(
+        `The brief did not arrive whole in ${b.name} for ${lead.name}: only ${arrival.found} of ${arrival.total} lines are in its chat, so it was probably sent early.${asked} Nothing was answered or resent; the tab is left as it is.`,
+        `The brief for the ${name} demo did not arrive whole in ${b.name}, sir, so it cannot build it properly. I have left it as it is for you.`,
+      )
+    }
     onStep(`check ${checks}: ${j.verdict === 'working' ? (state.seenWork ? 'still building' : 'waiting for the builder to start') : j.verdict}`)
     if (j.verdict !== 'working') {
       outcome = { ...j, tab }
