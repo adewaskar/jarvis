@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { actionProblem, isMapsPlace, labelProblem, navigateProblem, newTabId, tabUrl, textOf, typedProblem } from './browser-scope.mjs'
 import { reportRefusal } from './refusals.mjs'
+import { CODE_VIEW_HOSTS, codeViewScript, rememberCodeRead, unwrapReply } from './codeview.mjs'
 
 /**
  * JARVIS's hands on your actual browser.
@@ -1119,6 +1120,81 @@ export function chromeServer({ allowWrites, actSites = [], navigateSites = null,
           openedTabs.delete(id)
           if (id === activeTab) activeTab = null
           return out
+        },
+      ),
+    )
+  }
+
+  // The Site Maker's way to read what a builder made (codeview.mjs): one fixed
+  // script, only on a builder's own site, only in a tab this browser opened.
+  if (allowWrites || agent === 'site-maker') {
+    tools.push(
+      tool(
+        'chrome_code_text',
+        'Read the words of the website a site builder made, from its Code view, for the ' +
+          'honesty check. Open the project\'s Code view first. It opens each source file in ' +
+          'the file list (showing it, nothing else), reads them all at once and keeps only ' +
+          'the words a visitor would see. Then call check_built_demo without text: it uses ' +
+          'this read. Never read the code by scrolling or clicking through it yourself.',
+        { tabId },
+        async (args) => {
+          const tab = await resolveTab(args?.tabId)
+          if (tab === null) return refuse('there is no browser tab to read')
+          if (!allowWrites && !openedTabs.has(Number(tab))) {
+            return refuse('read the Code view only in a tab you opened yourself')
+          }
+          const urls = await pageUrls(tab)
+          let host = null
+          for (const url of urls) {
+            let h = null
+            try {
+              h = new URL(url).hostname
+            } catch {
+              h = null
+            }
+            if (!CODE_VIEW_HOSTS.includes(h)) return refuse('the Code view is read only on a site builder (Google AI Studio, Lovable, Bolt)', url)
+            host = h
+          }
+          if (!host) return refuse('the page address could not be read, so nothing is read')
+          const run = forward('javascript_tool', { retry: false })
+          let parts = 1
+          let text = ''
+          for (let part = 0; part < parts; part++) {
+            if (part >= 150) {
+              return { isError: true, content: [{ type: 'text', text: 'Not read: the site has more text than one read takes (over 150 parts). Tell the owner.' }] }
+            }
+            const out = await run({ tabId: tab, action: 'javascript_exec', text: codeViewScript(part) })
+            const reply = unwrapReply((out.content ?? []).map((b) => b?.text ?? '').join('\n'))
+            if (!reply || (!reply.problem && reply.part !== part)) {
+              return {
+                isError: true,
+                content: [{ type: 'text', text: `Not read: part ${part + 1} of the Code view did not come back from the browser. The check cannot be done on part of the site: tell the owner.` }],
+              }
+            }
+            if (reply.problem) return { isError: true, content: [{ type: 'text', text: `Not read: ${reply.problem}` }] }
+            parts = Number(reply.parts) || 1
+            text += String(reply.text ?? '')
+          }
+          let read
+          try {
+            read = JSON.parse(text)
+          } catch {
+            return { isError: true, content: [{ type: 'text', text: 'Not read: the Code view read came back incomplete. Tell the owner.' }] }
+          }
+          rememberCodeRead(host, read)
+          const words = (read.read ?? []).reduce((n, f) => n + f.s.length, 0)
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `Read ${read.files} files from the Code view of "${String(read.title ?? '').slice(0, 120)}": ` +
+                  `${words} pieces of visible text in ${(read.read ?? []).length} files` +
+                  `${(read.server ?? []).length ? `; ${read.server.length} files with server or network parts` : ''}. ` +
+                  'Now call check_built_demo with the lead id and builder, without text.',
+              },
+            ],
+          }
         },
       ),
     )

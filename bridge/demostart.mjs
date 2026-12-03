@@ -14,6 +14,7 @@ import { BUILDERS, builderStatus, markOutOfQuota, nextBuilder, projectName, quot
 import { builderBrief } from './sitebrief.mjs'
 import { demoLinkProblem } from './browser-scope.mjs'
 import { claimsReport } from './claims.mjs'
+import { codeReadText, lastCodeRead } from './codeview.mjs'
 import { flagForOwner } from './inbox.mjs'
 
 /** At least this many listing photos: a demo without the place's own photos is not worth showing. */
@@ -121,6 +122,10 @@ export function finishDemo(db, { lead_id: leadId, builder, project_url: projectU
   if (!row) return { ok: false, reason: `${lead.name} has no demo being built in ${BUILDERS[builder]?.name ?? builder}` }
   const problem = demoLinkProblem(projectUrl)
   if (problem) return { ok: false, reason: problem }
+  const blocked = openNotStatic(db, lead.id)
+  if (blocked) {
+    return { ok: false, reason: `the demo is not a static front-end (flag ${blocked.id} is open for the owner), so it is not recorded as built: leave it and tell the owner` }
+  }
   const at = stamp(now)
   db.prepare("UPDATE demos SET state = 'built', local_path = ?, project_name = COALESCE(?, project_name), built_at = ? WHERE id = ?").run(
     projectUrl,
@@ -143,16 +148,77 @@ export function finishDemo(db, { lead_id: leadId, builder, project_url: projectU
 export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new Date()) {
   const lead = leadById(db, leadId)
   if (!lead) return { ok: false, reason: 'there is no lead with that id' }
-  const report = claimsReport(text, lead)
-  if (report.clean) return { ok: true, clean: true, summary: report.summary }
+  let source = 'the text passed in'
+  let server = []
+  if (!String(text ?? '').trim()) {
+    // The Code view read (chrome_code_text), and only of this lead's project:
+    // the builder's page title carries the project name we gave it.
+    const read = lastCodeRead(BUILDERS[builder]?.host, now.getTime())
+    if (!read) return { ok: false, reason: `there is no recent read of the ${BUILDERS[builder]?.name ?? builder} Code view: call chrome_code_text on the project first` }
+    const expected = projectName(lead)
+    if (!String(read.title ?? '').toLowerCase().includes(expected.toLowerCase())) {
+      return { ok: false, reason: `the last Code view read was of "${read.title}", not of "${expected}"` }
+    }
+    text = codeReadText(read)
+    server = Array.isArray(read.server) ? read.server : []
+    if (!text.trim() && !server.length) return { ok: false, reason: 'the Code view read found no visible text, so nothing could be checked: tell the owner' }
+    source = `${read.files} files from the Code view`
+  }
   const where = BUILDERS[builder]?.name ?? builder
-  const flag = flagForOwner(db, { lead_id: lead.id, kind: 'other', request: `Possible invented content in the ${where} demo: ${report.summary}` }, now)
-  db.prepare("UPDATE demos SET note = ? WHERE business_id = ? AND template = ? AND state IN ('started', 'built')").run(
-    `Claims check: ${report.claims.map((c) => `${c.kind} "${c.text}"`).join('; ')}`.slice(0, 500),
-    lead.id,
-    builder,
+  const notes = []
+  let staticFlagId = null
+  let notStatic = null
+  if (server.length) {
+    // Not a static front-end: refused, and the owner is told. Nothing is
+    // removed or fixed here; the owner decides.
+    notStatic = server.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ')
+    staticFlagId = ownerFlag(db, lead.id, `${NOT_STATIC} the ${where} demo has server or network parts, so it is not a static front-end: ${notStatic}`, now)
+    notes.push(`${NOT_STATIC} ${notStatic}`)
+  }
+  const report = claimsReport(text, lead)
+  let flagId = null
+  if (!report.clean) {
+    flagId = ownerFlag(db, lead.id, `Possible invented content in the ${where} demo: ${report.summary}`, now)
+    notes.push(`Claims check: ${report.claims.map((c) => `${c.kind} "${c.text}"`).join('; ')}`)
+  }
+  if (notes.length) {
+    db.prepare("UPDATE demos SET note = ? WHERE business_id = ? AND template = ? AND state IN ('started', 'built')").run(notes.join(' | ').slice(0, 1000), lead.id, builder)
+  }
+  return {
+    ok: true,
+    clean: report.clean,
+    claims: report.claims,
+    summary: report.summary,
+    flagId,
+    static: !notStatic,
+    notStatic,
+    staticFlagId,
+    source,
+  }
+}
+
+/** How a "not static" flag starts, so finish_demo can see it is still open. */
+const NOT_STATIC = 'Not static:'
+
+/**
+ * A flag for the owner that is never merged into an older open one, so a
+ * second finding is never hidden behind the first. The same open text is not
+ * added twice.
+ */
+function ownerFlag(db, leadId, request, now) {
+  const body = String(request).slice(0, 500)
+  const same = db.prepare("SELECT id FROM owner_flags WHERE business_id = ? AND kind = 'other' AND request = ? AND resolved_at IS NULL").get(leadId, body)
+  if (same) return same.id
+  const open = db.prepare("SELECT id FROM owner_flags WHERE business_id = ? AND kind = 'other' AND resolved_at IS NULL").get(leadId)
+  if (!open) return flagForOwner(db, { lead_id: leadId, kind: 'other', request: body }, now).id
+  return Number(
+    db.prepare("INSERT INTO owner_flags (business_id, kind, request, created_at) VALUES (?, 'other', ?, ?)").run(leadId, body, stamp(now)).lastInsertRowid,
   )
-  return { ok: true, clean: false, summary: report.summary, flagId: flag.id }
+}
+
+/** The open "not static" flag on this lead, if any. */
+function openNotStatic(db, leadId) {
+  return db.prepare("SELECT id, request FROM owner_flags WHERE business_id = ? AND request LIKE ? AND resolved_at IS NULL ORDER BY id DESC LIMIT 1").get(leadId, `${NOT_STATIC}%`)
 }
 
 export { builderStatus, projectName }

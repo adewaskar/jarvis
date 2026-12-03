@@ -549,19 +549,29 @@ export function memoryServer(dir, { previewBase = null } = {}) {
       ),
       tool(
         'check_built_demo',
-        'The honesty check on a builder\'s demo: pass the text of its generated code (the page files ' +
-          'from the Code view, since no builder\'s preview text can be read). Anything unbacked (praise, ' +
-          'years, prices, quotes, numbers) is flagged to the owner and noted on the demo.',
+        'The honesty check on a builder\'s demo. Call chrome_code_text on the project\'s Code view ' +
+          'first, then call this without text: it checks that read (no builder\'s preview text can be ' +
+          'read). Anything unbacked (praise, years, prices, quotes, numbers) is flagged to the owner ' +
+          'and noted on the demo. A demo with server files, API keys, environment variables or ' +
+          'network calls is refused as not static and flagged; finish_demo then refuses it too.',
         {
           lead_id: z.union([z.number(), z.string()]),
           builder: z.enum(['aistudio', 'lovable', 'bolt']),
-          text: z.string(),
+          text: z.string().optional().describe('Leave out: the Code view read from chrome_code_text is used.'),
         },
         async ({ lead_id: leadId, builder, text: code }) => {
           try {
             const r = checkBuiltDemo(database(), { lead_id: leadId, builder, text: code })
             if (!r.ok) return text(`Not checked: ${r.reason}`)
-            return text(r.clean ? 'Claims check: clean.' : `Flagged to the owner (flag ${r.flagId}): ${r.summary}`)
+            const parts = []
+            if (!r.static) {
+              parts.push(
+                `NOT STATIC, refused (flag ${r.staticFlagId} for the owner): ${r.notStatic}. Do not call finish_demo ` +
+                  'and do not ask the builder to change it: stop and report this to the owner.',
+              )
+            }
+            parts.push(r.clean ? `Claims check on ${r.source}: clean.` : `Checked ${r.source}. Flagged to the owner (flag ${r.flagId}): ${r.summary}`)
+            return text(parts.join('\n'))
           } catch (err) {
             return text(`The demo could not be checked: ${err.message}`)
           }

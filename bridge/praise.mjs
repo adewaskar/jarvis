@@ -19,7 +19,8 @@ export const PRAISE = [
 export function praiseTest(word) {
   const w = String(word).normalize('NFKC').toLowerCase()
   if (!/^[a-z#]/.test(w)) return (t) => t.includes(w)
-  const re = new RegExp(`(^|[^a-z])${w.replace(/[.#+]/g, '\\$&')}($|[^a-z])`)
+  // "#1" and "nomor 1" end in a digit: "#181615" (a colour) and "nomor 10" are not them.
+  const re = new RegExp(`(^|[^a-z])${w.replace(/[.#+]/g, '\\$&')}($|[^a-z${/\d$/.test(w) ? '0-9' : ''}])`)
   return (t) => re.test(t)
 }
 

@@ -26,6 +26,7 @@ const STEPS: Record<string, string> = {
   chrome_scroll: 'scrolling',
   chrome_screenshot: 'looking at the page',
   chrome_page_photos: 'collecting the listing photos',
+  chrome_code_text: 'reading the demo\'s words from the builder',
   chrome_click: 'clicking',
   chrome_type: 'typing',
   chrome_key: 'pressing a key',
