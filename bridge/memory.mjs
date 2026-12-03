@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from
 import { basename, dirname, join } from 'node:path'
 import { stamp } from './clock.mjs'
 import { USAGE_SCHEMA } from './usage.mjs'
-import { JOBS_SCHEMA } from './jobs.mjs'
+import { JOBS_SCHEMA, migrateJobs } from './jobs.mjs'
 import { BUILDER_QUOTA_SCHEMA } from './builders.mjs'
 import { briefFor, builderOutOfQuota, checkBuiltDemo, finishDemo, startDemo } from './demostart.mjs'
 import { builderOrderNow } from './settings.mjs'
@@ -184,6 +184,11 @@ export function openDatabase(dir) {
   if (!demoColumns.includes('project_name')) db.exec('ALTER TABLE demos ADD COLUMN project_name TEXT')
   if (!demoColumns.includes('state')) db.exec('ALTER TABLE demos ADD COLUMN state TEXT')
   if (!demoColumns.includes('note')) db.exec('ALTER TABLE demos ADD COLUMN note TEXT')
+  // Step 3: the phone screenshots (JSON list of paths) and the last honesty
+  // and static check (JSON), for the approval screen.
+  if (!demoColumns.includes('screens')) db.exec('ALTER TABLE demos ADD COLUMN screens TEXT')
+  if (!demoColumns.includes('checks')) db.exec('ALTER TABLE demos ADD COLUMN checks TEXT')
+  migrateJobs(db)
   db.exec(CONVERSATIONS_SCHEMA)
   return db
 }
@@ -229,7 +234,12 @@ const lines = (note) =>
     .describe(note)
 
 /** The in-process MCP server: `jarvis_memory`. */
-export function memoryServer(dir, { previewBase = null } = {}) {
+/**
+ * @param {string} dir  the project folder
+ * @param {{previewBase?: string|null, onOwnBuilt?: (leadId: number) => void}} [options]
+ *   onOwnBuilt: our own builder made a demo (the phone screenshots are taken then, watcher.mjs)
+ */
+export function memoryServer(dir, { previewBase = null, onOwnBuilt = () => {} } = {}) {
   const database = () => sharedDatabase(dir)
 
   return createSdkMcpServer({
@@ -466,6 +476,7 @@ export function memoryServer(dir, { previewBase = null } = {}) {
             const r = await startDemo(database(), dir, leadId, { order: builderOrderNow() })
             if (!r.started) return text(`Not started: ${r.reason}`)
             if (r.builder === 'own') {
+              onOwnBuilt(Number(leadId))
               return text(`Built with our own builder (no site builder had quota): ${r.built.pages.join(', ')} in ${r.built.folder}. Not published.`)
             }
             return text(
@@ -516,6 +527,7 @@ export function memoryServer(dir, { previewBase = null } = {}) {
             )
             if (!r.ok) return text(`Not recorded: ${r.reason}`)
             const n = r.next
+            if (n.started && n.builder === 'own') onOwnBuilt(Number(leadId))
             const nextStep = !n.started
               ? `The lead could not be started again: ${n.reason}`
               : n.builder === 'own'
@@ -680,6 +692,7 @@ export function memoryServer(dir, { previewBase = null } = {}) {
           try {
             const r = await buildDemo(database(), dir, id)
             if (!r.built) return text(`Not built: ${r.reason}.`)
+            onOwnBuilt(Number(id))
             const folder = r.folder
             const pages = readdirSync(folder).filter((f) => f.endsWith('.html'))
             const pageText = pages.map((f) => htmlText(readFileSync(join(folder, f), 'utf8'))).join('\n')

@@ -126,9 +126,32 @@ export type ApprovalDraft = {
 export type ApprovalPublish =
   | { id: number; name: string; ready: true; site: string; command: string; preview: string }
   | { id: number; name: string; ready: false; reason: string }
+export type DemoCheck = {
+  at: string
+  source: string
+  clean: boolean
+  claims: { kind: string; text: string }[]
+  static: boolean
+  notStatic: string | null
+  unusedServer: string | null
+}
+export type ApprovalDemo = {
+  id: number
+  leadId: number
+  name: string
+  builder: string
+  projectName: string | null
+  projectUrl: string | null
+  projectIsLocal: boolean
+  builtAt: string | null
+  screens: string[]
+  checks: DemoCheck | null
+  flags: { id: number; kind: string; request: string }[]
+}
 export type ApprovalFlag = { id: number; leadId: number; name: string; kind: string; request: string }
 export type ApprovalsState = {
   drafts: ApprovalDraft[]
+  demos?: ApprovalDemo[]
   publish: ApprovalPublish[]
   flags: ApprovalFlag[]
   firstLeftToday: number
@@ -249,7 +272,7 @@ export function watchRefusals(fn: (r: Refusal) => void): () => void {
 
 export type Job = {
   id: number
-  kind: 'helper' | 'daily'
+  kind: 'helper' | 'daily' | 'watch'
   agent: string | null
   title: string
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
@@ -260,6 +283,8 @@ export type Job = {
   steps: number
   cost: number
   report: string | null
+  /** For a build watcher: the one sentence to say when it ends. */
+  speak?: string | null
 }
 
 const jobListeners = new Set<(jobs: Job[], changed: Job | null) => void>()

@@ -19,12 +19,13 @@ import { WebSocketServer } from 'ws'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
-import { chromeAvailable, chromeServer } from './chrome.mjs'
+import { callBrowser, chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { memoryServer, sharedDatabase } from './memory.mjs'
 import { approvalAction, approvalsState } from './approvals.mjs'
 import { money, recordTurn, splitCost, tokenCount, turnUsage, usageOn, usageTally } from './usage.mjs'
-import { NAVIGATE_TOOL, createJobRunner, jobsServer } from './jobs.mjs'
+import { NAVIGATE_TOOL, createJobRunner, jobsServer, watchServer } from './jobs.mjs'
+import { ownScreens, watchBuild } from './watcher.mjs'
 import { NAVIGATE_SITES, actSitesFrom, navigateProblem } from './browser-scope.mjs'
 import { startDailyBackups } from './backup.mjs'
 import { BUILDERS, builderStatus } from './builders.mjs'
@@ -42,7 +43,7 @@ import {
   useSettingsFile,
 } from './settings.mjs'
 import { stepLabel } from '../src/lib/steps.ts'
-import { demoServerFor } from './demos-http.mjs'
+import { demoServerFor, phonePage } from './demos-http.mjs'
 import { loadAgents, loadProjectRules, projectDir, projectPrompt } from './project.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -952,6 +953,13 @@ const handleRequest = async (req, res) => {
   // demo on a blade for the owner to review. Read-only, inside demos/ only,
   // and served with a policy that runs no script at all: a demo is HTML and
   // CSS, and this is the origin allowed to open the agent socket.
+  // Our own builder's demo at phone width, for its screenshots (no script).
+  if (req.method === 'GET' && req.url?.startsWith('/demo-phone/')) {
+    const page = phonePage(req.url)
+    res.writeHead(page.status, { ...cors, ...page.headers })
+    return res.end(page.body)
+  }
+
   if (req.method === 'GET' && req.url?.startsWith('/demo/')) {
     const served = await serveDemo(req.url)
     res.writeHead(served.status, { ...cors, ...served.headers })
@@ -1325,15 +1333,62 @@ onRefusal((refusal) => {
   for (const s of faces) if (s.readyState === s.OPEN) s.send(frame)
 })
 
+/** A lead's name for the jobs tray and the spoken line. */
+const leadNameOf = (leadId) => {
+  try {
+    return sharedDatabase(PROJECT_DIR).prepare('SELECT name FROM businesses WHERE id = ?').get(Number(leadId))?.name ?? null
+  } catch {
+    return null
+  }
+}
+
+/** What the build watcher works with (watcher.mjs): plain code over the browser link. */
+const watchDeps = () => ({
+  db: sharedDatabase(PROJECT_DIR),
+  projectDir: PROJECT_DIR,
+  browser: callBrowser,
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  order: builderOrderNow(),
+  phoneBase: `http://localhost:${PORT}/demo-phone`,
+  // Out of quota: the same lead goes on in the next builder, as the Site
+  // Maker did before (builder_out_of_quota). Never the same project again.
+  continueIn: (leadId, builder) =>
+    JOBS?.start({
+      kind: 'helper',
+      agent: 'site-maker',
+      title: `Build the ${leadNameOf(leadId) ?? `lead ${leadId}`} demo in ${BUILDERS[builder]?.name ?? builder}`,
+      task: `Build the demo for lead ${leadId} in ${builder}: get the brief with builder_brief, start a new project at ${BUILDERS[builder]?.start}, paste it exactly, and follow your steps. Never publish.`,
+    }),
+})
+
+/** A watcher job: a site builder's build, or our own builder's demo (screenshots only). */
+const runWatch = async (task, ctx) => {
+  if (task.builder !== 'own') return watchBuild(watchDeps(), task, ctx)
+  ctx.onStep('taking the phone screenshots')
+  const name = leadNameOf(task.leadId) ?? `lead ${task.leadId}`
+  const r = await ownScreens(watchDeps(), task.leadId)
+  if (!r.ok) return { failed: true, report: `No screenshots of the ${name} demo: ${r.reason}.`, speak: null }
+  return {
+    report: `Screenshots of our own ${name} demo: ${r.saved.join(', ')}. Nothing was published.`,
+    speak: `The ${name} demo from our own builder is ready: ${r.saved.length} screenshots on the approval screen.`,
+  }
+}
+
+/** Our own builder made a demo: its screenshots are taken in a watcher job. */
+const watchOwnDemo = (leadId) => {
+  JOBS?.start({ kind: 'watch', title: `Screenshots of the ${leadNameOf(leadId) ?? `lead ${leadId}`} demo`, task: { leadId, builder: 'own' } })
+}
+
 const JOBS = HAS_AGENTS
   ? createJobRunner({
+      watch: runWatch,
       database: () => sharedDatabase(PROJECT_DIR),
       // Read when each job starts: the helpers on, with their models (settings).
       agents: () => agentsNow(PROJECT_AGENTS),
       rules: projectPrompt(PROJECT_RULES),
       runQuery: (prompt, options) => query({ prompt, options }),
       servers: (agent, tools) => ({
-        jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
+        jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo`, onOwnBuilt: watchOwnDemo }),
         ...(!DISABLED.has('browser') && tools.some((t) => t.startsWith('mcp__jarvis_chrome__'))
           ? {
               jarvis_chrome: chromeServer({
@@ -1347,6 +1402,8 @@ const JOBS = HAS_AGENTS
               }),
             }
           : {}),
+        // The Site Maker hands each build to the build watcher.
+        ...(agent === 'site-maker' ? { jarvis_watch: watchServer(JOBS, { leadName: leadNameOf }) } : {}),
       }),
       policyHook: enforcePolicy,
       broadcast: broadcastJob,
@@ -1621,9 +1678,11 @@ wss.on('connection', (socket) => {
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
         // The work log and leads database (memory.mjs). Always on: without it
         // JARVIS forgets everything when the socket closes.
-        jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo` }),
+        jarvis_memory: memoryServer(PROJECT_DIR, { previewBase: `http://localhost:${PORT}/demo`, onOwnBuilt: watchOwnDemo }),
         // Background jobs, on the bridge-wide runner above.
         ...(JOBS && hasAgents ? { jarvis_jobs: jobsServer(JOBS, { agentNames: Object.keys(agents) }) } : {}),
+        // For the Site Maker when it runs as a helper in the conversation.
+        ...(JOBS && hasAgents ? { jarvis_watch: watchServer(JOBS, { leadName: leadNameOf }) } : {}),
       },
       // The project's subagents from .claude/agents (project.mjs).
       ...(hasAgents ? { agents } : {}),

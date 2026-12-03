@@ -13,6 +13,58 @@ import { listFlags } from './inbox.mjs'
 import { dailyPlan } from './daily.mjs'
 import { publishPlan } from './publish.mjs'
 import { dailyFirstMessageLimit } from './settings.mjs'
+import { BUILDERS } from './builders.mjs'
+import { demoLinkProblem } from './browser-scope.mjs'
+
+const parse = (text, fallback) => {
+  try {
+    return JSON.parse(text) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * The built demos, newest first, one per lead: the phone screenshots, the
+ * builder and project, the last honesty and static check, and the lead's open
+ * flags. "Open project" goes to the builder project (never a preview link
+ * with a key), or to our own builder's local preview.
+ */
+export function builtDemos(db, flags = listFlags(db), { limit = 20 } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT d.id, d.business_id, d.template, d.local_path, d.project_name, d.state, d.built_at, d.screens, d.checks, b.name
+         FROM demos d JOIN businesses b ON b.id = d.business_id
+        WHERE (d.state = 'built' OR d.screens IS NOT NULL) AND b.do_not_contact = 0
+        ORDER BY d.id DESC`,
+    )
+    .all()
+  const seen = new Set()
+  const out = []
+  for (const r of rows) {
+    if (seen.has(r.business_id)) continue
+    seen.add(r.business_id)
+    const site = BUILDERS[r.template]
+    const own = !site || r.template === 'own'
+    const folder = String(r.local_path ?? '').replace(/\\/g, '/').match(/demos\/([^/]+)/)?.[1] ?? null
+    const projectUrl = own ? (folder ? `/demo/${encodeURIComponent(folder)}/index.html` : null) : r.local_path && !demoLinkProblem(r.local_path) ? r.local_path : null
+    out.push({
+      id: r.id,
+      leadId: r.business_id,
+      name: r.name,
+      builder: own ? 'Our own builder' : site.name,
+      projectName: r.project_name ?? null,
+      projectUrl,
+      projectIsLocal: own,
+      builtAt: r.built_at,
+      screens: parse(r.screens, []).filter((p) => /^demos\/[\w./-]+\.png$/.test(p) && !p.includes('..')).map((p) => `/demo/${p.slice('demos/'.length).split('/').map(encodeURIComponent).join('/')}`),
+      checks: parse(r.checks, null),
+      flags: flags.filter((f) => f.lead_id === r.business_id).map((f) => ({ id: f.id, kind: f.kind, request: f.request })),
+    })
+    if (out.length >= limit) break
+  }
+  return out
+}
 
 /** What the approval screen shows. */
 export function approvalsState(db, projectDir, { now = new Date(), dailyLimit = dailyFirstMessageLimit() } = {}) {
@@ -33,8 +85,9 @@ export function approvalsState(db, projectDir, { now = new Date(), dailyLimit = 
       ? { id: lead.id, name: lead.name, ready: true, site: plan.site, command: plan.command, preview: `/demo/${encodeURIComponent(folder)}/index.html` }
       : { id: lead.id, name: lead.name, ready: false, reason: plan.reason }
   })
-  const flags = listFlags(db).map((f) => ({ id: f.id, leadId: f.lead_id, name: f.name, kind: f.kind, request: f.request }))
-  return { drafts, publish, flags, firstLeftToday: Math.max(0, dailyLimit - firstMessagesToday(db, now)) }
+  const open = listFlags(db)
+  const flags = open.map((f) => ({ id: f.id, leadId: f.lead_id, name: f.name, kind: f.kind, request: f.request }))
+  return { drafts, demos: builtDemos(db, open), publish, flags, firstLeftToday: Math.max(0, dailyLimit - firstMessagesToday(db, now)) }
 }
 
 /**

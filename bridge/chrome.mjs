@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { Duplex } from 'node:stream'
 import { actionProblem, isMapsPlace, labelProblem, navigateProblem, newTabId, tabUrl, textOf, typedProblem } from './browser-scope.mjs'
 import { reportRefusal } from './refusals.mjs'
-import { CODE_VIEW_HOSTS, codeViewScript, rememberCodeRead, unwrapReply } from './codeview.mjs'
+import { CODE_VIEW_HOSTS, readCodeView, rememberCodeRead } from './codeview.mjs'
 
 /**
  * JARVIS's hands on your actual browser.
@@ -1157,30 +1157,12 @@ export function chromeServer({ allowWrites, actSites = [], navigateSites = null,
           }
           if (!host) return refuse('the page address could not be read, so nothing is read')
           const run = forward('javascript_tool', { retry: false })
-          let parts = 1
-          let text = ''
-          for (let part = 0; part < parts; part++) {
-            if (part >= 150) {
-              return { isError: true, content: [{ type: 'text', text: 'Not read: the site has more text than one read takes (over 150 parts). Tell the owner.' }] }
-            }
-            const out = await run({ tabId: tab, action: 'javascript_exec', text: codeViewScript(part) })
-            const reply = unwrapReply((out.content ?? []).map((b) => b?.text ?? '').join('\n'))
-            if (!reply || (!reply.problem && reply.part !== part)) {
-              return {
-                isError: true,
-                content: [{ type: 'text', text: `Not read: part ${part + 1} of the Code view did not come back from the browser. The check cannot be done on part of the site: tell the owner.` }],
-              }
-            }
-            if (reply.problem) return { isError: true, content: [{ type: 'text', text: `Not read: ${reply.problem}` }] }
-            parts = Number(reply.parts) || 1
-            text += String(reply.text ?? '')
-          }
-          let read
-          try {
-            read = JSON.parse(text)
-          } catch {
-            return { isError: true, content: [{ type: 'text', text: 'Not read: the Code view read came back incomplete. Tell the owner.' }] }
-          }
+          const got = await readCodeView(async (text) => {
+            const out = await run({ tabId: tab, action: 'javascript_exec', text })
+            return (out.content ?? []).map((b) => b?.text ?? '').join('\n')
+          })
+          if (!got.ok) return { isError: true, content: [{ type: 'text', text: `Not read: ${got.reason}` }] }
+          const read = got.read
           rememberCodeRead(host, read)
           const words = (read.read ?? []).reduce((n, f) => n + f.s.length, 0)
           return {

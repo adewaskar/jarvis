@@ -49,7 +49,9 @@ export function JobsTray() {
       {shown.slice(0, 4).map((j) => {
         const who = j.kind === 'daily' ? 'Daily run' : j.title || AGENTS[j.agent ?? ''] || 'Job'
         let line: string
-        if (j.status === 'running') line = `${j.step ?? 'starting'} · ${minutesSince(j.startedAt)} min`
+        // A finished build watcher shows what it found, the same words it says.
+        if (j.kind === 'watch' && j.speak && j.status !== 'running' && j.status !== 'queued') line = j.speak
+        else if (j.status === 'running') line = `${j.step ?? 'starting'} · ${minutesSince(j.startedAt)} min`
         else if (j.status === 'queued') line = 'waiting for the job before it'
         else line = `${ENDED[j.status] ?? j.status}${j.cost ? ` · $${j.cost.toFixed(2)}` : ''} · ask "how did it go"`
         return (

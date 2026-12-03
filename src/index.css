@@ -2007,6 +2007,13 @@ kbd {
 .approvals-note { color: #9fb8c0; font-size: 13px; margin: 8px 0 0; }
 .approvals-empty { color: #9fb8c0; margin: 16px 0 0; }
 .approvals-error { color: #ff8f8f; margin: 12px 0 0; }
+/* A built demo: three phone screenshots side by side, then what the checks found. */
+.demo-screens { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.demo-screens img { width: 100%; height: auto; max-height: 360px; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--interface) 18%, transparent); background: #020a10; }
+.demo-checks { list-style: none; margin: 0 0 10px; padding: 0; font-size: 13px; color: #cfe6ec; }
+.demo-checks li { padding: 2px 0; }
+.demo-checks li.ok { color: #9fe0b0; }
+.demo-checks li.warn { color: #ffcf8a; }
 @media (max-width: 640px) {
   .approval-texts { grid-template-columns: minmax(0, 1fr); }
 }

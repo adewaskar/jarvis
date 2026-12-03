@@ -79,6 +79,8 @@ test("the project's own agent files load, and every tool they name exists", () =
   const known = new Set([
     ...declared('chrome.mjs', 'jarvis_chrome'),
     ...declared('memory.mjs', 'jarvis_memory'),
+    // The build watcher hand-over (jobs.mjs watchServer).
+    ...declared('jobs.mjs', 'jarvis_watch').filter((t) => t.endsWith('__watch_build')),
     'Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch',
   ])
   for (const [name, agent] of Object.entries(agents)) {

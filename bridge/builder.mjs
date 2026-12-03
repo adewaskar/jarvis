@@ -414,7 +414,7 @@ ${subline ? `<p>${esc(subline)}</p>` : ''}
         .join('')}</ul></div>${photos[1] ? `<img src="${esc(photos[1])}" alt="" loading="lazy">` : ''}</div></section>`
     : ''
 
-  const favourites = `<section class="block fav"><div class="wrap"><h2>${esc(t.favourites[listPage])}</h2>${
+  const favourites = `<section class="block fav" id="menu"><div class="wrap"><h2>${esc(t.favourites[listPage])}</h2>${
     details.favourites.length ? `<ul>${details.favourites.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''
   }<p class="soon">${esc(t.listSoon[listPage])}</p><div class="actions">${orderButton}</div></div></section>`
 
@@ -438,7 +438,7 @@ ${subline ? `<p>${esc(subline)}</p>` : ''}
     lead.address ? [t.address, lead.address] : null,
     lead.phone ? [t.phone, lead.phone] : null,
   ].filter(Boolean)
-  const visit = `<section class="block"><div class="wrap"><h2>${esc(t.visit)}</h2><div class="visit"><dl>${visitList
+  const visit = `<section class="block" id="contact"><div class="wrap"><h2>${esc(t.visit)}</h2><div class="visit"><dl>${visitList
     .map(([k, v]) => `<dt>${esc(k)}</dt><dd${k === t.phone ? ' dir="ltr"' : ''}>${esc(v)}</dd>`)
     .join('')}<dd style="margin-top:20px"><div class="actions">${callButton}${directionsButton}</div></dd></dl>
 <iframe class="map" title="${esc(t.directions)}" loading="lazy" referrerpolicy="no-referrer-when-downgrade"

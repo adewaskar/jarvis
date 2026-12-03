@@ -269,6 +269,34 @@ export function unwrapReply(text) {
   return { part: Number(head[1]), parts: Number(head[2]), text: m[1].slice(head[0].length) }
 }
 
+/** At most this many parts in one read (about 120 KB of visible text). */
+export const MAX_PARTS = 150
+
+/**
+ * Runs the fixed script part by part and puts the read together.
+ * `exec(script)` runs one script in the builder tab and returns the reply text.
+ * Returns { ok: true, read } or { ok: false, reason } — a read is whole or not at all.
+ */
+export async function readCodeView(exec) {
+  let parts = 1
+  let text = ''
+  for (let part = 0; part < parts; part++) {
+    if (part >= MAX_PARTS) return { ok: false, reason: `the site has more text than one read takes (over ${MAX_PARTS} parts). Tell the owner.` }
+    const reply = unwrapReply(await exec(codeViewScript(part)))
+    if (!reply || (!reply.problem && reply.part !== part)) {
+      return { ok: false, reason: `part ${part + 1} of the Code view did not come back from the browser. The check cannot be done on part of the site: tell the owner.` }
+    }
+    if (reply.problem) return { ok: false, reason: reply.problem }
+    parts = Number(reply.parts) || 1
+    text += String(reply.text ?? '')
+  }
+  try {
+    return { ok: true, read: JSON.parse(text) }
+  } catch {
+    return { ok: false, reason: 'the Code view read came back incomplete. Tell the owner.' }
+  }
+}
+
 // The last complete read per builder host, kept in this process only.
 const reads = new Map()
 const MAX_AGE_MS = 60 * 60_000

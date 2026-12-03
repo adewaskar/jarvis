@@ -90,3 +90,30 @@ export function demoServerFor(projectDir) {
     }
   }
 }
+
+/**
+ * Our own builder's demo at phone width, for the screenshots (watcher.mjs):
+ * GET /demo-phone/<folder>/?s=<section> is a page with the demo in a 390 px
+ * frame, moved to that section by its #fragment. No script, like the demos.
+ */
+export function phonePage(rawUrl) {
+  let url
+  try {
+    url = new URL(rawUrl, 'http://x')
+  } catch {
+    return fail(400, 'bad path')
+  }
+  const folder = decodeURIComponent(url.pathname.slice('/demo-phone/'.length)).replace(/\/+$/, '')
+  const section = url.searchParams.get('s') ?? ''
+  if (!/^[a-z0-9][a-z0-9-]{1,80}$/.test(folder) || !/^[\w-]{0,40}$/.test(section)) return fail(404, 'not found')
+  const src = `/demo/${folder}/index.html${section ? `#${section}` : ''}`
+  return {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'",
+      'x-content-type-options': 'nosniff',
+    },
+    body: `<!doctype html><html><head><meta charset="utf-8"><title>Phone view</title><style>html,body{margin:0;background:#202124}iframe{display:block;width:390px;height:min(844px,100vh);border:0;background:#fff}</style></head><body><iframe src="${src}" title="Demo at phone width"></iframe></body></html>`,
+  }
+}

@@ -31,6 +31,7 @@ import {
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
 import { watchJobs } from './lib/bridge'
+import { jobAnnouncement } from './lib/announce'
 import { TypeBox } from './ui/TypeBox'
 import { Approvals } from './ui/Approvals'
 import { Settings } from './ui/Settings'
@@ -593,12 +594,27 @@ export default function App() {
 
   /**
    * A background job finished. Said out loud once, briefly, and only when he
-   * is not in the middle of something else: the details wait until asked.
+   * is idle: a line that arrives while he is talking or thinking waits until
+   * he is listening again. A build watcher says its own sentence ("The
+   * Andarena demo is ready in Google AI Studio: clean, 3 screenshots on the
+   * approval screen."); other jobs a short notice, with details on request.
    */
   useEffect(() => {
     const announced = new Set<number>()
+    const waiting: string[] = []
     let first = true
-    return watchJobs((_, changed) => {
+    const idle = () => {
+      const p = store.getState().phase
+      return p === 'listening' || p === 'dormant'
+    }
+    const flush = () => {
+      if (!waiting.length || !idle()) return
+      const s = createSpeaker()
+      speaker.current = s
+      s.say(waiting.splice(0).join(' '))
+      void s.end()
+    }
+    const stopJobs = watchJobs((_, changed) => {
       if (first) {
         first = false
         return
@@ -606,20 +622,18 @@ export default function App() {
       if (!changed || announced.has(changed.id)) return
       if (!['done', 'failed', 'cancelled'].includes(changed.status)) return
       announced.add(changed.id)
-      const p = store.getState().phase
-      if (p !== 'listening' && p !== 'dormant') return
-      const what = changed.kind === 'daily' ? 'The daily run' : `The job "${changed.title}"`
-      const line =
-        changed.status === 'done'
-          ? `${what} has finished, sir. Ask me how it went.`
-          : changed.status === 'failed'
-            ? `${what} did not finish, sir. Ask me for the report.`
-            : `${what} was cancelled, sir.`
-      const s = createSpeaker()
-      speaker.current = s
-      s.say(line)
-      void s.end()
+      const line = jobAnnouncement(changed)
+      if (!line) return
+      waiting.push(line)
+      flush()
     })
+    const stopPhase = store.subscribe((st, prev) => {
+      if (st.phase !== prev.phase) flush()
+    })
+    return () => {
+      stopJobs()
+      stopPhase()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

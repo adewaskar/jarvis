@@ -40,7 +40,7 @@ import { money, recordTurn, splitCost, turnUsage, usageTally } from './usage.mjs
 export const JOBS_SCHEMA = `
 CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('helper', 'daily')),
+  kind TEXT NOT NULL CHECK (kind IN ('helper', 'daily', 'watch')),
   agent TEXT,
   title TEXT NOT NULL,
   task TEXT NOT NULL,
@@ -51,9 +51,32 @@ CREATE TABLE IF NOT EXISTS jobs (
   step TEXT,
   steps INTEGER NOT NULL DEFAULT 0,
   report TEXT,
-  cost_usd REAL NOT NULL DEFAULT 0
+  cost_usd REAL NOT NULL DEFAULT 0,
+  speak TEXT
 );
 `
+
+/**
+ * Databases made before build watchers (Step 3): their jobs table allows only
+ * 'helper' and 'daily' and has no line to say out loud. SQLite cannot change a
+ * CHECK, so the table is copied into the new shape once, rows kept.
+ */
+export function migrateJobs(db) {
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'").get()?.sql ?? ''
+  if (sql.includes("'watch'")) return
+  db.exec('BEGIN')
+  try {
+    db.exec('ALTER TABLE jobs RENAME TO jobs_before_watch')
+    db.exec(JOBS_SCHEMA)
+    db.exec(`INSERT INTO jobs (id, kind, agent, title, task, status, created_at, started_at, finished_at, step, steps, report, cost_usd)
+      SELECT id, kind, agent, title, task, status, created_at, started_at, finished_at, step, steps, report, cost_usd FROM jobs_before_watch`)
+    db.exec('DROP TABLE jobs_before_watch')
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
 
 const FINISHED = new Set(['done', 'failed', 'cancelled', 'interrupted'])
 const MAX_REPORT = 6000
@@ -73,6 +96,7 @@ export const jobView = (row) =>
     steps: row.steps,
     cost: row.cost_usd,
     report: row.report,
+    speak: row.speak ?? null,
   }
 
 /** The task text for one step of the daily plan, with its exact limits. */
@@ -96,8 +120,10 @@ export function dailyStepTask(step) {
  * @param {(job: object) => void} [deps.broadcast]  tells every open face about a change
  * @param {(raw: string, agent: string) => string|null} [deps.describe]  a tool call in plain words
  * @param {object} [deps.baseOptions]  extra query options (cwd, executable)
+ * @param {(task: object, ctx: {onStep: (text: string) => void, cancelled: () => boolean}) => Promise<{report: string, speak?: string, failed?: boolean, cost?: number}>} [deps.watch]
+ *   a build watcher (watcher.mjs): plain code, no model
  */
-export function createJobRunner({ database, agents, rules, runQuery, servers, policyHook, broadcast = () => {}, describe = () => null, baseOptions = {} }) {
+export function createJobRunner({ database, agents, rules, runQuery, servers, policyHook, broadcast = () => {}, describe = () => null, baseOptions = {}, watch = null }) {
   const db = () => database()
   // The helpers as they are now: a function when the owner's settings decide them.
   const agentsOf = () => (typeof agents === 'function' ? agents() : agents)
@@ -201,7 +227,21 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
       update(id, { step: String(text).slice(0, 120), steps })
     }
     try {
-      if (job.kind === 'helper') {
+      if (job.kind === 'watch') {
+        // A build watcher: plain code, so it costs no model use. What it
+        // found is said out loud by the face (speak) and kept as the report.
+        if (!watch) throw new Error('build watching is not available in this bridge')
+        const r = await watch(JSON.parse(job.task), { onStep, cancelled: () => running.cancelled })
+        cost += r.cost ?? 0
+        update(id, {
+          status: running.cancelled ? 'cancelled' : r.failed ? 'failed' : 'done',
+          finished_at: stamp(),
+          report: String(r.report ?? '').slice(0, MAX_REPORT) || 'The watcher finished without a report.',
+          speak: r.speak ? String(r.speak).slice(0, 300) : null,
+          cost_usd: cost,
+          step: running.cancelled ? 'cancelled' : 'finished',
+        })
+      } else if (job.kind === 'helper') {
         const r = await runHelper(job, job.agent, job.task, onStep)
         cost += r.cost
         update(id, { status: running.cancelled ? 'cancelled' : 'done', finished_at: stamp(), report: r.report.slice(0, MAX_REPORT) || 'The helper finished without a report.', cost_usd: cost, step: 'finished' })
@@ -253,10 +293,13 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
     start({ kind = 'helper', agent, title, task }) {
       if (kind === 'helper' && !agentsOf()[agent]) return { started: false, reason: `there is no helper called ${agent}, or it is switched off in the settings` }
       if (kind === 'helper' && !String(task ?? '').trim()) return { started: false, reason: 'say what the helper should do' }
-      const label = String(title ?? '').trim() || (kind === 'daily' ? 'Daily run' : `${agent}: ${String(task).slice(0, 60)}`)
+      if (kind === 'watch' && !watch) return { started: false, reason: 'build watching is not available in this bridge' }
+      if (kind === 'watch' && (typeof task !== 'object' || !task)) return { started: false, reason: 'say which build to watch' }
+      const label = String(title ?? '').trim() || (kind === 'daily' ? 'Daily run' : kind === 'watch' ? 'Watching a build' : `${agent}: ${String(task).slice(0, 60)}`)
+      const taskText = kind === 'watch' ? JSON.stringify(task) : String(task ?? 'the daily plan')
       const r = db()
         .prepare("INSERT INTO jobs (kind, agent, title, task, status, created_at) VALUES (?, ?, ?, ?, 'queued', ?)")
-        .run(kind, kind === 'helper' ? agent : null, label.slice(0, 120), String(task ?? 'the daily plan'), stamp())
+        .run(kind, kind === 'helper' ? agent : null, label.slice(0, 120), taskText, stamp())
       const id = Number(r.lastInsertRowid)
       broadcast(jobView(get(id)))
       const ahead = (running ? 1 : 0) + queue.length
@@ -351,6 +394,43 @@ export function jobsServer(runner, { agentNames }) {
         const r = runner.cancel(id)
         return text(r.cancelled ? `Job ${id} is being stopped.` : `Not cancelled: ${r.reason}.`)
       }),
+    ],
+  })
+}
+
+/**
+ * The Site Maker's hand-over: once it has sent the brief, the build is
+ * watched by a watcher job (plain code, no model) instead of the Site Maker
+ * waiting and spending steps. The watcher only reads the tab until the build
+ * is finished; see watcher.mjs.
+ */
+export function watchServer(runner, { leadName = () => null } = {}) {
+  const text = (t) => ({ content: [{ type: 'text', text: t }] })
+  return createSdkMcpServer({
+    name: 'jarvis_watch',
+    version: '1.0.0',
+    tools: [
+      tool(
+        'watch_build',
+        'Hand the build over to the build watcher right after the brief is sent: it watches the ' +
+          'builder tab without touching it, runs the honesty and static checks and takes the phone ' +
+          'screenshots when the builder has finished, and tells the owner. Then end your job with a ' +
+          'short report; do not wait for the build yourself.',
+        {
+          lead_id: z.union([z.number(), z.string()]),
+          builder: z.enum(['aistudio', 'lovable', 'bolt']),
+          tab_id: z.union([z.number(), z.string()]).describe('The builder tab you opened and sent the brief in.'),
+        },
+        async ({ lead_id: leadId, builder, tab_id: tabId }) => {
+          const lead = Number(leadId)
+          const tab = Number(tabId)
+          if (!Number.isInteger(lead) || !Number.isInteger(tab)) return text('Not started: give the lead id and the tab id as numbers.')
+          const name = leadName(lead) ?? `lead ${lead}`
+          const r = runner.start({ kind: 'watch', title: `Watching the ${name} build`, task: { leadId: lead, builder, tabId: tab } })
+          if (!r.started) return text(`Not started: ${r.reason}.`)
+          return text(`The build watcher (job ${r.id}) takes it from here${r.queued ? ' once this job ends' : ''}. Leave the tab open, report briefly and end.`)
+        },
+      ),
     ],
   })
 }

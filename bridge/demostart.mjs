@@ -184,6 +184,20 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
     flagId = ownerFlag(db, lead.id, `Possible invented content in the ${where} demo: ${report.summary}`, now)
     notes.push(`Claims check: ${report.claims.map((c) => `${c.kind} "${c.text}"`).join('; ')}`)
   }
+  // The last check, kept for the approval screen.
+  db.prepare("UPDATE demos SET checks = ? WHERE business_id = ? AND template = ? AND state IN ('started', 'built')").run(
+    JSON.stringify({
+      at: stamp(now),
+      source,
+      clean: report.clean,
+      claims: report.claims,
+      static: !notStatic,
+      notStatic,
+      unusedServer: unused.length ? unused.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ') : null,
+    }),
+    lead.id,
+    builder,
+  )
   if (notes.length) {
     db.prepare("UPDATE demos SET note = ? WHERE business_id = ? AND template = ? AND state IN ('started', 'built')").run(notes.join(' | ').slice(0, 1000), lead.id, builder)
   } else {

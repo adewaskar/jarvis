@@ -170,6 +170,9 @@ export function decideTool(name, allowWrites = false, { projectWrites = true } =
     // changes nothing by itself: the helper a job runs is limited to its own
     // tools, each behind the same checks as in a conversation.
     if (server === 'jarvis_jobs') return true
+    // The build watcher hand-over (jobs.mjs watchServer): it starts a watcher
+    // that only reads the builder tab until the build is finished.
+    if (server === 'jarvis_watch') return true
 
     // The Lead Agents tools (memory.mjs), decided tool by tool. Reads always
     // run. The project writes touch only this project's own database, work log

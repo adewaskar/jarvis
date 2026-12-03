@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BRIDGE_HTTP_URL } from '../config'
-import { approvals, type ApprovalDraft, type ApprovalsState } from '../lib/bridge'
+import { approvals, type ApprovalDemo, type ApprovalDraft, type ApprovalsState } from '../lib/bridge'
 
 const KIND: Record<ApprovalDraft['kind'], string> = {
   first: 'First message',
@@ -10,8 +10,8 @@ const KIND: Record<ApprovalDraft['kind'], string> = {
 
 /**
  * Everything waiting for the owner, in one place: each draft in the client's
- * language beside its English, the demos that need a yes to publish, and the
- * flags. Nothing here sends: "Open in WhatsApp" opens the chat with the text
+ * language beside its English, each built demo with its phone screenshots and
+ * check results, the demos that need a yes to publish, and the flags. Nothing here sends: "Open in WhatsApp" opens the chat with the text
  * filled in, and the owner presses Send there.
  */
 export function Approvals({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -78,7 +78,8 @@ export function Approvals({ open, onClose }: { open: boolean; onClose: () => voi
   const drafts = state?.drafts ?? []
   const publish = state?.publish ?? []
   const flags = state?.flags ?? []
-  const nothing = state && !drafts.length && !publish.length && !flags.length
+  const demos = state?.demos ?? []
+  const nothing = state && !drafts.length && !demos.length && !publish.length && !flags.length
 
   return (
     <div className="approvals" role="dialog" aria-modal="true" aria-labelledby="approvals-title">
@@ -138,6 +139,16 @@ export function Approvals({ open, onClose }: { open: boolean; onClose: () => voi
           </section>
         )}
 
+        {demos.length > 0 && (
+          <section>
+            <h3>Built demos ({demos.length})</h3>
+            {demos.map((d) => (
+              <DemoCard key={d.id} demo={d} />
+            ))}
+            <p className="approvals-note">Screenshots are labelled as a demo. Nothing here sends or publishes anything.</p>
+          </section>
+        )}
+
         {publish.length > 0 && (
           <section>
             <h3>Demos to publish ({publish.length})</h3>
@@ -184,5 +195,49 @@ export function Approvals({ open, onClose }: { open: boolean; onClose: () => voi
         )}
       </div>
     </div>
+  )
+}
+
+/** One built demo: its three phone screenshots, where it is, and what the checks found. */
+function DemoCard({ demo: d }: { demo: ApprovalDemo }) {
+  const c = d.checks
+  const link = d.projectUrl ? (d.projectIsLocal ? `${BRIDGE_HTTP_URL}${d.projectUrl}` : d.projectUrl) : null
+  return (
+    <article className="approval demo-card">
+      <div className="approval-head">
+        <strong>{d.name}</strong>
+        <span>
+          {d.builder}
+          {d.projectName ? ` · ${d.projectName}` : ''}
+        </span>
+      </div>
+      {d.screens.length > 0 ? (
+        <div className="demo-screens">
+          {d.screens.map((src, i) => (
+            <img key={src} src={`${BRIDGE_HTTP_URL}${src}`} alt={`${d.name} demo at phone size, picture ${i + 1}`} loading="lazy" />
+          ))}
+        </div>
+      ) : (
+        <p className="approvals-note">No screenshots yet.</p>
+      )}
+      <ul className="demo-checks">
+        {!c && <li>Not checked yet.</li>}
+        {c && <li className={c.clean ? 'ok' : 'warn'}>{c.clean ? 'Claims check: clean' : `Claims check: ${c.claims.map((x) => `${x.kind} "${x.text}"`).join('; ')}`}</li>}
+        {c && <li className={c.static ? 'ok' : 'warn'}>{c.static ? 'Static: yes' : `Not static: ${c.notStatic}`}</li>}
+        {c?.unusedServer && <li>Template files not counted: {c.unusedServer}</li>}
+        {d.flags.map((f) => (
+          <li key={f.id} className="warn">
+            Open flag: {f.request}
+          </li>
+        ))}
+      </ul>
+      {link && (
+        <div className="approval-actions">
+          <a href={link} target="_blank" rel="noopener noreferrer">
+            Open project
+          </a>
+        </div>
+      )}
+    </article>
   )
 }
