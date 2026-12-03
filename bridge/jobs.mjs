@@ -120,7 +120,7 @@ export function dailyStepTask(step) {
  * @param {(job: object) => void} [deps.broadcast]  tells every open face about a change
  * @param {(raw: string, agent: string) => string|null} [deps.describe]  a tool call in plain words
  * @param {object} [deps.baseOptions]  extra query options (cwd, executable)
- * @param {(task: object, ctx: {onStep: (text: string) => void, cancelled: () => boolean}) => Promise<{report: string, speak?: string, failed?: boolean, cost?: number}>} [deps.watch]
+ * @param {(task: object, ctx: {onStep: (text: string) => void, say: (text: string) => void, cancelled: () => boolean}) => Promise<{report: string, speak?: string, failed?: boolean, cost?: number}>} [deps.watch]
  *   a build watcher (watcher.mjs): plain code, no model
  */
 export function createJobRunner({ database, agents, rules, runQuery, servers, policyHook, broadcast = () => {}, describe = () => null, baseOptions = {}, watch = null }) {
@@ -231,7 +231,9 @@ export function createJobRunner({ database, agents, rules, runQuery, servers, po
         // A build watcher: plain code, so it costs no model use. What it
         // found is said out loud by the face (speak) and kept as the report.
         if (!watch) throw new Error('build watching is not available in this bridge')
-        const r = await watch(JSON.parse(job.task), { onStep, cancelled: () => running.cancelled })
+        // say: a line for the owner while it runs (the face speaks it once, when idle).
+        const say = (text) => update(id, { speak: String(text).slice(0, 300) })
+        const r = await watch(JSON.parse(job.task), { onStep, say, cancelled: () => running.cancelled })
         cost += r.cost ?? 0
         update(id, {
           status: running.cancelled ? 'cancelled' : r.failed ? 'failed' : 'done',

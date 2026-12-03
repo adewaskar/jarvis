@@ -78,6 +78,9 @@ const SCENES = {
 }
 
 /** Labels that say plainly what is a preview, so nothing passes as real. */
+// TODO: the real table QR code is made from the real address at hosting
+// time, after a client accepts. A demo only shows a marked example, because
+// its address is a preview's (see addressSignals in codeview.mjs).
 const PREVIEW = {
   google: {
     id: 'Contoh tampilan di Google',
@@ -85,10 +88,12 @@ const PREVIEW = {
     en: 'Preview: how you could appear on Google',
   },
   qr: {
-    id: 'Contoh: QR untuk meja Anda. Pindai untuk membuka website ini.',
-    ar: 'مثال: رمز QR لطاولاتك. امسحه لفتح هذا الموقع.',
-    en: 'Example: a QR code for your tables. Scan it to open this website.',
+    id: 'Contoh: QR untuk meja Anda. Setelah website aktif, pelanggan memindainya untuk membuka website ini.',
+    ar: 'مثال: رمز QR لطاولاتك. بعد إطلاق الموقع، يمسحه العملاء لفتح هذا الموقع.',
+    en: 'Example: a QR code for your tables. Once the website is live, customers scan it to open this website.',
   },
+  // The words inside the drawn square.
+  qrMark: { id: 'Contoh QR', ar: 'مثال QR', en: 'Example QR' },
 }
 
 export const sceneFor = (lead) => {
@@ -223,7 +228,7 @@ SECOND PAGE — the 3D experience, at ${scene.path[language]}, linked from the m
 - The gallery swipes sideways on phones (scroll snap), with a subtle 3D tilt on hover on computers.
 - The WhatsApp button pulses once when it first appears, then stays still; it stays reachable while scrolling.
 - A section with a Google search result mock-up using only the business name, rating and address, with this label shown clearly above it: "${PREVIEW.google[language]}".
-- A section with a QR code generated from the page's own address, with this text: "${PREVIEW.qr[language]}".
+- A section with an example QR placeholder: a plain drawn square (CSS or a simple inline SVG pattern) with "${PREVIEW.qrMark[language]}" written clearly inside it, and this text under it: "${PREVIEW.qr[language]}". It is only a drawing: do NOT generate a QR code, do NOT use a QR library, and do NOT read or show the page's address (window.location or any link) anywhere on the page.
 - Images: lazy-load everything except the first photo.
 - All motion switches off for prefers-reduced-motion. No fake loading screens, no pop-ups, no autoplay sound.
 ${scenePage}`

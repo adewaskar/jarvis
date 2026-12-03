@@ -133,6 +133,7 @@ export type DemoCheck = {
   claims: { kind: string; text: string }[]
   static: boolean
   notStatic: string | null
+  previewAddress?: string | null
   unusedServer: string | null
 }
 export type ApprovalDemo = {

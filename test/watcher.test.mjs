@@ -14,7 +14,7 @@ import { renderDemo } from '../bridge/builder.mjs'
 import { JOBS_SCHEMA, createJobRunner, migrateJobs } from '../bridge/jobs.mjs'
 import { builtDemos } from '../bridge/approvals.mjs'
 import { phonePage } from '../bridge/demos-http.mjs'
-import { jobAnnouncement } from '../src/lib/announce.ts'
+import { jobAnnouncement, runningAnnouncement } from '../src/lib/announce.ts'
 import {
   PHONE_UNDO_SCRIPT,
   decodePng,
@@ -25,6 +25,7 @@ import {
   phoneViewScript,
   scriptReply,
 } from '../bridge/screens.mjs'
+import { MIN_WINDOW_HEIGHT, TALL_WAIT_MS, TOO_SMALL, WINDOW_HEIGHT_SCRIPT, waitForTallWindow } from '../bridge/watcher.mjs'
 import { PREVIEW_SCROLL, PREVIEW_STATE_SCRIPT, WATCH_LIMIT_MS, afterBrief, checkGap, judge, ownScreens, projectAddress, readyLine, tabInfo, titleName, watchBuild } from '../bridge/watcher.mjs'
 
 const NOW = new Date('2026-12-03T10:00:00')
@@ -198,7 +199,8 @@ const PNG = encodePng(solid(488, 700, [240, 240, 240]))
  * A browser that plays a build: page texts in turn, then a Code view read.
  * Records every call, so the test can see nothing was clicked or typed.
  */
-function fakeBrowser({ tabId, title, url, texts, read, tabGoneAfter = Infinity, preview = true }) {
+function fakeBrowser({ tabId, title, url, texts, read, tabGoneAfter = Infinity, preview = true, heights = [800] }) {
+  let hi = 0
   const calls = []
   let t = 0
   let contexts = 0
@@ -217,6 +219,7 @@ function fakeBrowser({ tabId, title, url, texts, read, tabGoneAfter = Infinity, 
       const s = args.text
       if (s === PREVIEW_STATE_SCRIPT) return reply(`JARVIS<<${JSON.stringify({ preview, busy: false })}>>JARVIS`)
       if (s === PHONE_UNDO_SCRIPT) return reply('JARVIS<<{}>>JARVIS')
+      if (s === WINDOW_HEIGHT_SCRIPT) return reply(`JARVIS<<{"h":${heights[Math.min(hi++, heights.length - 1)]}}>>JARVIS`)
       if (s.includes('jarvisPhone = saved')) return reply('JARVIS<<{"x":0,"y":0,"w":390,"h":700}>>JARVIS')
       if (s.includes('__jarvisCodeRead')) return reply(`JARVIS<<0/1|${JSON.stringify(read)}>>JARVIS`)
       return reply('JARVIS<<{}>>JARVIS')
@@ -338,7 +341,7 @@ test('our own builder\'s demo gets the same three labelled screenshots from the 
   const browser = async (name, args) => {
     calls.push({ name, args })
     if (name === 'tabs_create_mcp') return reply('{"tabId": 123456}')
-    if (name === 'computer' && args.action === 'screenshot') return reply('Successfully captured screenshot (739x454, jpeg)')
+    if (name === 'computer' && args.action === 'screenshot') return reply('Successfully captured screenshot (1280x800, jpeg)')
     if (name === 'computer' && args.action === 'zoom') return { result: { content: [{ type: 'image', mimeType: 'image/png', data: PNG.toString('base64') }] } }
     return reply('ok')
   }
@@ -351,7 +354,7 @@ test('our own builder\'s demo gets the same three labelled screenshots from the 
     `http://localhost:8787/demo-phone/${leadFolderName(lead)}/?s=menu`,
     `http://localhost:8787/demo-phone/${leadFolderName(lead)}/?s=contact`,
   ])
-  assert.deepEqual(calls.find((c) => c.args?.action === 'zoom').args.region, [0, 0, 390, 454])
+  assert.deepEqual(calls.find((c) => c.args?.action === 'zoom').args.region, [0, 0, 390, 800])
   assert.ok(calls.filter((c) => c.args?.action === 'hover').every((c) => c.args.coordinate[0] > 390), 'the mouse arrow is moved off the page first')
   assert.ok(calls.some((c) => c.name === 'tabs_close_mcp'), 'its own tab is closed again')
   assert.deepEqual(readdirSync(join(dir, 'demos', leadFolderName(lead), 'screens')).sort(), ['1.png', '2.png', '3.png'])
@@ -399,6 +402,93 @@ test('an older jobs table is moved to the new shape with its rows, and a watcher
   assert.equal(jobAnnouncement(job), 'The Kopi demo is ready.')
   assert.equal(jobAnnouncement({ ...job, status: 'cancelled' }), null)
   assert.equal(jobAnnouncement({ kind: 'daily', title: 'Daily run', status: 'done', speak: null }), 'The daily run has finished, sir. Ask me how it went.')
+  // A line asked while running is said; a finished job's line goes through jobAnnouncement.
+  assert.equal(runningAnnouncement({ kind: 'watch', status: 'running', speak: TOO_SMALL }), TOO_SMALL)
+  assert.equal(runningAnnouncement({ kind: 'watch', status: 'done', speak: 'x' }), null)
+  assert.equal(runningAnnouncement({ kind: 'helper', status: 'running', speak: 'x' }), null)
+})
+
+test('the watcher can tell the owner something while it runs', async () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(JOBS_SCHEMA)
+  const seen = []
+  const runner = createJobRunner({
+    database: () => db,
+    agents: {},
+    rules: '',
+    runQuery: () => {
+      throw new Error('no model for a watcher')
+    },
+    servers: () => ({}),
+    policyHook: async () => ({}),
+    broadcast: (j) => seen.push(j),
+    watch: async (task, { say }) => {
+      say(TOO_SMALL)
+      await new Promise((res) => setTimeout(res, 20))
+      return { report: 'done', speak: 'The Kopi demo is ready.' }
+    },
+  })
+  const r = runner.start({ kind: 'watch', title: 'Watching', task: { leadId: 3, builder: 'aistudio', tabId: 5 } })
+  await new Promise((res) => setTimeout(res, 80))
+  assert.ok(seen.some((j) => j.id === r.id && j.status === 'running' && j.speak === TOO_SMALL), 'the running job carried the line')
+  assert.equal(runner.get(r.id).speak, 'The Kopi demo is ready.')
+})
+
+test('a build finished in a short window is checked and recorded, but no short pictures are saved', async () => {
+  forgetCodeReads()
+  const { dir, db, id } = setup()
+  await startDemo(db, dir, id, { order: ['aistudio'], now: NOW })
+  const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(id)
+  const brief = builderBrief(lead, 'aistudio').brief
+  const title = `${id} Kopi Senja demo | Google AI Studio`
+  const { browser, calls } = fakeBrowser({
+    tabId: 77,
+    title,
+    url: 'https://aistudio.google.com/apps/abc-123',
+    texts: [`${brief}\nThinking…`, `${brief}\nRan for 2m. Built.`, `${brief}\nRan for 2m. Built.`],
+    read: { title, files: 12, server: [], read: [{ p: '/src/App.tsx', s: ['Kopi Senja'] }] },
+    heights: [454],
+  })
+  const c = clock()
+  const said = []
+  const r = await watchBuild({ db, projectDir: dir, browser, sleep: c.sleep, now: c.now, random: () => 0.5, order: ['aistudio'] }, { leadId: id, builder: 'aistudio', tabId: 77 }, { say: (s) => said.push(s) })
+  assert.equal(r.failed, false, r.report)
+  assert.deepEqual(said, [TOO_SMALL])
+  assert.match(r.report, /Screenshots stopped: Chrome's window was 454 px tall, under the 780 px/)
+  assert.equal(r.speak, 'The Kopi Senja demo is ready in Google AI Studio: clean, no screenshots. Chrome was too small for the screenshots, sir.')
+  assert.equal(db.prepare("SELECT screens FROM demos WHERE business_id = ? AND template = 'aistudio'").get(id).screens, null)
+  assert.ok(!calls.some((x) => x.name === 'computer' && x.args.action === 'zoom'), 'no picture was taken')
+  assert.ok(!calls.some((x) => x.name === 'javascript_tool' && x.args.text.includes('jarvisPhone = saved')), 'the preview was not restyled')
+})
+
+test('a window under 780 px tall gets no short pictures: the owner is asked to maximize, for up to 2 minutes', async () => {
+  assert.equal(MIN_WINDOW_HEIGHT, 780)
+  assert.equal(TALL_WAIT_MS, 120_000)
+  assert.doesNotMatch(WINDOW_HEIGHT_SCRIPT, /\.click\(|dispatchEvent|resize|location/)
+  // Made taller after the first warning: pictures go ahead.
+  const grew = fakeBrowser({ tabId: 1, heights: [454, 454, 800] })
+  const said = []
+  const steps = []
+  const c = clock()
+  const ok = await waitForTallWindow({ browser: grew.browser, sleep: c.sleep, now: c.now }, 1, { onStep: (s) => steps.push(s), say: (s) => said.push(s) })
+  assert.deepEqual(ok, { ok: true, h: 800 })
+  assert.deepEqual(said, [TOO_SMALL], 'told once, not every check')
+  assert.match(steps[0], /maximize it.*454 px tall, needs 780/)
+  assert.ok(!grew.calls.some((x) => x.name === 'computer' && x.args.action !== 'screenshot'), 'nothing is clicked or resized')
+  // Never made taller: stops after 2 minutes.
+  const small = fakeBrowser({ tabId: 1, heights: [454] })
+  const c2 = clock()
+  const no = await waitForTallWindow({ browser: small.browser, sleep: c2.sleep, now: c2.now }, 1)
+  assert.deepEqual(no, { ok: false, h: 454 })
+  assert.equal(c2.now(), TALL_WAIT_MS)
+  // A page that runs no script: the height comes from a screenshot.
+  const shot = { calls: [] }
+  const plain = async (name, args) => {
+    shot.calls.push({ name, args })
+    if (name === 'javascript_tool') throw new Error('refused by the page')
+    return reply('Successfully captured screenshot (1280x790, jpeg)')
+  }
+  assert.deepEqual(await waitForTallWindow({ browser: plain, sleep: async () => {} }, 1), { ok: true, h: 790 })
 })
 
 test('the approval screen lists each built demo with its screenshots, builder, project, checks and open flags', async () => {

@@ -158,6 +158,35 @@ export function backendSignals(path, code) {
 }
 
 /**
+ * Where a demo would show an address that is not the business's: a preview
+ * or local address written in its code, or code that puts the page's own
+ * address on the page (at preview time that is the preview's address, as
+ * the Andarena demo's QR section showed). Returns the reasons, [] if none.
+ *
+ * Self-contained like visibleStrings: it runs in the page too.
+ */
+export function addressSignals(path, code) {
+  const p = String(path || '').replace(/\\/g, '/').toLowerCase()
+  if (/node_modules\/|\.d\.ts$|\.md$|(^|\/)(package(-lock)?\.json|metadata\.json|tsconfig[^/]*|\.env[^/]*)$|\.config\.[a-z]+$/.test(p)) return []
+  let s = String(code || '')
+  if (!/\.json$/.test(p)) {
+    s = s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\'"`])\/\/[^\n]*/g, '$1 ')
+  }
+  const why = []
+  const host = s.match(/\b[\w-]+(?:\.[\w-]+)*\.run\.app\b|\baistudio\.google\.com\b|\b[\w-]+\.lovable\.app\b|\blovableproject\.com\b|\bbolt\.new\b|\bstackblitz\.io\b|\b(?:deploy-preview-\d+|[\w]+)--[\w-]+\.netlify\.app\b|\blocalhost(?::\d+)?\b|\b127\.0\.0\.1\b/i)
+  if (host) why.push(`shows the preview or local address ${host[0].slice(0, 60)}`)
+  // Reading the page's own address (not the #fragment or path a router uses).
+  const own = s.match(/\b(?:window\.|document\.)?location\.(?:href|origin|host|hostname)\b(?!\s*=[^=])|\bdocument\.URL\b/)
+  if (own) why.push(`puts the page's own address on the page (${own[0]}), which is the preview's address in a demo`)
+  return why
+}
+
+/** The address findings in text passed in by hand (no code to read). */
+export function addressesInText(text) {
+  return addressSignals('text.txt', text)
+}
+
+/**
  * Splits a read's server findings into what the demo really uses and what
  * only sits in a builder's template. Owner's rule (2026-12-03): only used
  * files count.
@@ -221,7 +250,7 @@ export function codeViewScript(part) {
   const n = Math.max(0, Math.floor(Number(part) || 0))
   // `await`: the extension returns the last expression, and a promise
   // would come back as {}.
-  return `await (async (part, extract, backend, praise) => {
+  return `await (async (part, extract, backend, addresses, praise) => {
   const SRC = /([\\w.@-]*\\.(?:tsx|jsx|ts|js|mjs|html|md|vue|svelte|astro|json|prisma|env))\\b/
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   if (part === 0 || !window.__jarvisCodeRead) {
@@ -248,15 +277,16 @@ export function codeViewScript(part) {
     }
     const read = Object.entries(files).map(([p, t]) => ({ p, s: extract(p, t, praise) })).filter((f) => f.s.length)
     const server = Object.entries(files).map(([p, t]) => ({ p, why: backend(p, t) })).filter((f) => f.why.length)
+    const address = Object.entries(files).map(([p, t]) => ({ p, why: addresses(p, t) })).filter((f) => f.why.length).slice(0, 20)
     const paths = Object.keys(files).filter((p) => !/node_modules\\//.test(p)).slice(0, 200).map((p) => p.slice(0, 120))
     // = & ? ; are written as JSON escapes (\\u003d …): the browser extension
     // withholds replies that look like cookies or query strings.
-    window.__jarvisCodeRead = JSON.stringify({ title: document.title, files: Object.keys(files).length, opened: leaves.length, paths, server, read })
+    window.__jarvisCodeRead = JSON.stringify({ title: document.title, files: Object.keys(files).length, opened: leaves.length, paths, server, address, read })
       .replace(/[=&?;]/g, (c) => '\\\\u00' + c.charCodeAt(0).toString(16))
   }
   const all = window.__jarvisCodeRead
   return 'JARVIS<<' + part + '/' + Math.ceil(all.length / ${CODE_CHUNK}) + '|' + all.slice(part * ${CODE_CHUNK}, (part + 1) * ${CODE_CHUNK}) + '>>JARVIS'
-})(${n}, ${visibleStrings.toString()}, ${backendSignals.toString()}, ${JSON.stringify(PRAISE)})`
+})(${n}, ${visibleStrings.toString()}, ${backendSignals.toString()}, ${addressSignals.toString()}, ${JSON.stringify(PRAISE)})`
 }
 
 /** { part, parts, text } or { problem } from between the markers in a reply, or null. */

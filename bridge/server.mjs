@@ -1366,8 +1366,11 @@ const runWatch = async (task, ctx) => {
   if (task.builder !== 'own') return watchBuild(watchDeps(), task, ctx)
   ctx.onStep('taking the phone screenshots')
   const name = leadNameOf(task.leadId) ?? `lead ${task.leadId}`
-  const r = await ownScreens(watchDeps(), task.leadId)
-  if (!r.ok) return { failed: true, report: `No screenshots of the ${name} demo: ${r.reason}.`, speak: null }
+  const r = await ownScreens(watchDeps(), task.leadId, ctx)
+  if (!r.ok) {
+    const speak = r.tooSmall ? `The ${name} demo from our own builder is built, but Chrome was too small for the phone screenshots, sir.` : null
+    return { failed: true, report: `No screenshots of the ${name} demo: ${r.reason}`, speak }
+  }
   return {
     report: `Screenshots of our own ${name} demo: ${r.saved.join(', ')}. Nothing was published.`,
     speak: `The ${name} demo from our own builder is ready: ${r.saved.length} screenshots on the approval screen.`,

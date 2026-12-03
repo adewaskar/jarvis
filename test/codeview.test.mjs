@@ -11,6 +11,7 @@ import { claimsReport } from '../bridge/claims.mjs'
 import { PRAISE } from '../bridge/praise.mjs'
 import {
   CODE_VIEW_HOSTS,
+  addressSignals,
   backendSignals,
   usedServerParts,
   codeReadText,
@@ -65,7 +66,7 @@ test('counted facts kept as data are read, and library and config files are skip
 test('the page script is fixed: only the part number changes, and replies are taken only between markers', () => {
   const a = codeViewScript(0)
   const b = codeViewScript(3)
-  assert.match(a, /^await \(async \(part, extract, backend, praise\)/)
+  assert.match(a, /^await \(async \(part, extract, backend, addresses, praise\)/)
   assert.equal(a.replace(/\}\)\(0, function/, '})(N, function'), b.replace(/\}\)\(3, function/, '})(N, function'))
   assert.equal(codeViewScript('x; alert(1)'), codeViewScript(0), 'nothing but a number gets in')
   // It only opens files from the file list and reads the editors: no typing, no buttons.
@@ -353,4 +354,48 @@ test('only server parts the app uses count: template files alone do not make a d
   assert.equal(r.staticFlagId, null)
   assert.match(r.unusedServer, /\.env\.example.*package\.json.*vite\.config\.ts/)
   assert.equal(finishDemo(db, { lead_id: id, builder: 'aistudio', project_url: 'https://aistudio.google.com/apps/abc', project_name: `${id} Kopi Senja demo` }, now).ok, true)
+})
+
+test('preview and local addresses, and code that shows the page\'s own address, are found', () => {
+  // The Andarena demo's QR section: the page's own address, which in a demo is the preview's.
+  assert.match(addressSignals('/src/components/QrSection.tsx', 'const url = window.location.href\nreturn <p>{url}</p>').join(), /own address on the page \(window\.location\.href\)/)
+  assert.match(addressSignals('/src/App.tsx', '<p>{document.URL}</p>').join(), /document\.URL/)
+  for (const host of ['ais-dev-7o4eml.run.app', 'aistudio.google.com', 'kopi.lovable.app', 'bolt.new', 'deploy-preview-12--kopi.netlify.app', 'localhost:5173', '127.0.0.1']) {
+    assert.match(addressSignals('/src/App.tsx', `<a href="https://${host}/x">site</a>`).join(), /preview or local address/, host)
+  }
+  // Not an address on the page: routing, navigation, comments, config, other sites.
+  assert.deepEqual(addressSignals('/src/App.tsx', 'if (location.hash) go(location.pathname)'), [])
+  assert.deepEqual(addressSignals('/src/App.tsx', 'window.location.href = "#menu"'), [])
+  assert.deepEqual(addressSignals('/src/App.tsx', '// served on localhost:3000 while building\nconst a = 1'), [])
+  assert.deepEqual(addressSignals('/vite.config.ts', 'server: { host: "localhost" }'), [])
+  assert.deepEqual(addressSignals('/node_modules/x/index.js', 'location.href'), [])
+  assert.deepEqual(addressSignals('/src/App.tsx', '<a href="https://wa.me/628123">WhatsApp</a> <iframe src="https://www.google.com/maps?q=Kopi"></iframe>'), [])
+  // It runs in the page as part of the reader.
+  assert.match(codeViewScript(0), /addresses\(p, t\)/)
+})
+
+test('a demo that shows a preview address is flagged to the owner, never fixed', () => {
+  forgetCodeReads()
+  const { db, id } = setup()
+  const now = new Date()
+  rememberCodeRead('aistudio.google.com', {
+    title: `${id} Kopi Senja demo | Google AI Studio`,
+    files: 30,
+    read: [{ p: '/src/App.tsx', s: ['Kopi Senja', 'Es Kopi Susu'] }],
+    address: [{ p: '/src/components/QrSection.tsx', why: ["puts the page's own address on the page (window.location.href), which is the preview's address in a demo"] }],
+  }, now.getTime())
+  const r = checkBuiltDemo(db, { lead_id: id, builder: 'aistudio' }, now)
+  assert.equal(r.clean, true, 'the claims check is separate')
+  assert.ok(r.addressFlagId)
+  assert.match(r.previewAddress, /QrSection\.tsx/)
+  const flag = db.prepare('SELECT request FROM owner_flags WHERE id = ?').get(r.addressFlagId)
+  assert.match(flag.request, /^Preview address: the Google AI Studio demo shows a preview address: \/src\/components\/QrSection\.tsx/)
+  // Text passed in by hand is checked too.
+  const typed = checkBuiltDemo(db, { lead_id: id, builder: 'aistudio', text: 'Kopi Senja. Scan: https://ais-dev-1.run.app' }, now)
+  assert.match(typed.previewAddress, /ais-dev-1\.run\.app/)
+  // A clean read flags nothing new.
+  rememberCodeRead('aistudio.google.com', { title: `${id} Kopi Senja demo | Google AI Studio`, files: 30, read: [{ p: '/src/App.tsx', s: ['Kopi Senja'] }], address: [] }, now.getTime())
+  const ok = checkBuiltDemo(db, { lead_id: id, builder: 'aistudio' }, now)
+  assert.equal(ok.previewAddress, null)
+  assert.equal(ok.addressFlagId, null)
 })

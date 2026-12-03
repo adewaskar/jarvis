@@ -14,7 +14,7 @@ import { BUILDERS, builderStatus, markOutOfQuota, nextBuilder, projectName, quot
 import { builderBrief } from './sitebrief.mjs'
 import { demoLinkProblem } from './browser-scope.mjs'
 import { claimsReport } from './claims.mjs'
-import { codeReadText, lastCodeRead, usedServerParts } from './codeview.mjs'
+import { addressesInText, codeReadText, lastCodeRead, usedServerParts } from './codeview.mjs'
 import { flagForOwner } from './inbox.mjs'
 
 /** At least this many listing photos: a demo without the place's own photos is not worth showing. */
@@ -151,7 +151,11 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
   let source = 'the text passed in'
   let server = []
   let unused = []
-  if (!String(text ?? '').trim()) {
+  let address = []
+  if (String(text ?? '').trim()) {
+    const why = addressesInText(text)
+    if (why.length) address = [{ p: 'the text passed in', why }]
+  } else {
     // The Code view read (chrome_code_text), and only of this lead's project:
     // the builder's page title carries the project name we gave it.
     const read = lastCodeRead(BUILDERS[builder]?.host, now.getTime())
@@ -164,6 +168,7 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
     const parts = usedServerParts(read.server)
     server = parts.used
     unused = parts.unused
+    address = Array.isArray(read.address) ? read.address : []
     if (!text.trim() && !server.length) return { ok: false, reason: 'the Code view read found no visible text, so nothing could be checked: tell the owner' }
     source = `${read.files} files from the Code view`
   }
@@ -177,6 +182,14 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
     notStatic = server.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ')
     staticFlagId = ownerFlag(db, lead.id, `${NOT_STATIC} the ${where} demo has server or network parts, so it is not a static front-end: ${notStatic}`, now)
     notes.push(`${NOT_STATIC} ${notStatic}`)
+  }
+  let previewAddress = null
+  let addressFlagId = null
+  if (address.length) {
+    // Shown to the owner, never fixed here: a preview address must not reach a client.
+    previewAddress = address.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ')
+    addressFlagId = ownerFlag(db, lead.id, `${PREVIEW_ADDRESS} the ${where} demo shows a preview address: ${previewAddress}`, now)
+    notes.push(`${PREVIEW_ADDRESS} ${previewAddress}`)
   }
   const report = claimsReport(text, lead)
   let flagId = null
@@ -193,6 +206,7 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
       claims: report.claims,
       static: !notStatic,
       notStatic,
+      previewAddress,
       unusedServer: unused.length ? unused.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ') : null,
     }),
     lead.id,
@@ -203,7 +217,7 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
   } else {
     // A clean check clears only what an earlier check wrote, never other notes.
     db.prepare(
-      "UPDATE demos SET note = NULL WHERE business_id = ? AND template = ? AND state IN ('started', 'built') AND (note LIKE 'Not static:%' OR note LIKE 'Claims check:%')",
+      "UPDATE demos SET note = NULL WHERE business_id = ? AND template = ? AND state IN ('started', 'built') AND (note LIKE 'Not static:%' OR note LIKE 'Claims check:%' OR note LIKE 'Preview address:%')",
     ).run(lead.id, builder)
   }
   return {
@@ -215,11 +229,16 @@ export function checkBuiltDemo(db, { lead_id: leadId, builder, text }, now = new
     static: !notStatic,
     notStatic,
     staticFlagId,
+    previewAddress,
+    addressFlagId,
     // Template files the app does not use: not counted, but still reported.
     unusedServer: unused.length ? unused.map((f) => `${f.p}: ${f.why.join(', ')}`).join('; ') : null,
     source,
   }
 }
+
+/** How a preview-address flag starts. */
+const PREVIEW_ADDRESS = 'Preview address:'
 
 /** How a "not static" flag starts, so finish_demo can see it is still open. */
 const NOT_STATIC = 'Not static:'

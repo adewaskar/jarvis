@@ -224,6 +224,7 @@ function DemoCard({ demo: d }: { demo: ApprovalDemo }) {
         {!c && <li>Not checked yet.</li>}
         {c && <li className={c.clean ? 'ok' : 'warn'}>{c.clean ? 'Claims check: clean' : `Claims check: ${c.claims.map((x) => `${x.kind} "${x.text}"`).join('; ')}`}</li>}
         {c && <li className={c.static ? 'ok' : 'warn'}>{c.static ? 'Static: yes' : `Not static: ${c.notStatic}`}</li>}
+        {c && <li className={c.previewAddress ? 'warn' : 'ok'}>{c.previewAddress ? `Shows a preview address: ${c.previewAddress}` : 'Preview addresses: none'}</li>}
         {c?.unusedServer && <li>Template files not counted: {c.unusedServer}</li>}
         {d.flags.map((f) => (
           <li key={f.id} className="warn">

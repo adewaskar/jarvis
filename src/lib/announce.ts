@@ -5,6 +5,14 @@ import type { Job } from './bridge'
  * A build watcher brings its own sentence (watcher.mjs); a watcher stopped by
  * the owner says nothing, since the owner already knows.
  */
+/**
+ * What a build watcher asks of the owner while it is still running (for
+ * example to make Chrome taller), or null. Said once per line.
+ */
+export function runningAnnouncement(job: Pick<Job, 'kind' | 'status' | 'speak'>): string | null {
+  return job.kind === 'watch' && job.status === 'running' && job.speak ? job.speak : null
+}
+
 export function jobAnnouncement(job: Pick<Job, 'kind' | 'title' | 'status' | 'speak'>): string | null {
   if (job.kind === 'watch') {
     if (job.status === 'cancelled') return null

@@ -44,7 +44,10 @@ test('the 3D page claims nothing about the business and stays light on phones', 
 test('previews are labelled as previews', () => {
   const brief = siteBrief(lead())
   assert.match(brief, /Google search result mock-up[\s\S]*"Contoh tampilan di Google"/)
-  assert.match(brief, /QR code generated from the page's own address[\s\S]*"Contoh: QR untuk meja Anda/)
+  // The QR is a marked drawing, never made from an address (the demo's is a preview's).
+  assert.match(brief, /example QR placeholder: a plain drawn square[\s\S]*"Contoh QR"[\s\S]*"Contoh: QR untuk meja Anda/)
+  assert.match(brief, /do NOT generate a QR code[\s\S]*do NOT read or show the page's address/)
+  assert.doesNotMatch(brief, /generated from the page's own address/)
 })
 
 test('the scene follows the kind of business', () => {
@@ -79,4 +82,20 @@ test('motion is asked for as web animation, never as video', () => {
   assert.match(brief, /never a video: no video files, video backgrounds or GIFs/)
   assert.match(brief, /a small lift and shadow on hover/)
   assert.doesNotMatch(brief, /cinematic/)
+})
+
+test('every builder brief has the example QR in the lead\'s language, and our own demos show no address', async () => {
+  const { builderBrief } = await import('../bridge/sitebrief.mjs')
+  const { renderDemo } = await import('../bridge/builder.mjs')
+  const { addressSignals } = await import('../bridge/codeview.mjs')
+  for (const builder of ['aistudio', 'lovable', 'bolt']) {
+    const b = builderBrief({ ...lead(), benefit: 'x' }, builder).brief
+    assert.match(b, /"Contoh QR"/, builder)
+    assert.doesNotMatch(b, /generated from the page's own address/, builder)
+  }
+  assert.match(builderBrief({ ...lead({ language: 'ar' }), benefit: 'x' }, 'aistudio').brief, /"مثال QR"/)
+  assert.match(builderBrief({ ...lead({ language: 'en' }), benefit: 'x' }, 'lovable').brief, /"Example QR"/)
+  const html = renderDemo(lead())
+  const pages = typeof html === 'string' ? [html] : Object.values(html.files ?? html)
+  for (const page of pages) assert.deepEqual(addressSignals('index.html', String(page)), [])
 })

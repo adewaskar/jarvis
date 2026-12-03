@@ -31,7 +31,7 @@ import {
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
 import { watchJobs } from './lib/bridge'
-import { jobAnnouncement } from './lib/announce'
+import { jobAnnouncement, runningAnnouncement } from './lib/announce'
 import { TypeBox } from './ui/TypeBox'
 import { Approvals } from './ui/Approvals'
 import { Settings } from './ui/Settings'
@@ -601,6 +601,7 @@ export default function App() {
    */
   useEffect(() => {
     const announced = new Set<number>()
+    const said = new Set<string>()
     const waiting: string[] = []
     let first = true
     const idle = () => {
@@ -620,6 +621,13 @@ export default function App() {
         return
       }
       if (!changed || announced.has(changed.id)) return
+      const asking = runningAnnouncement(changed)
+      if (asking && !said.has(`${changed.id}:${asking}`)) {
+        said.add(`${changed.id}:${asking}`)
+        waiting.push(asking)
+        flush()
+        return
+      }
       if (!['done', 'failed', 'cancelled'].includes(changed.status)) return
       announced.add(changed.id)
       const line = jobAnnouncement(changed)

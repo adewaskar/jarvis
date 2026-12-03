@@ -163,6 +163,49 @@ export async function phoneShots({ browser, sleep }, tabId) {
 export const PREVIEW_SCROLL = Object.freeze({ 1: -60, 2: 5, 3: 60 })
 const PREVIEW_PLACE = { 1: 'top', 2: 'one screen down', 3: 'end of the page' }
 
+/** Phone screenshots need a window at least this tall (CSS px), else none are saved. */
+export const MIN_WINDOW_HEIGHT = 780
+/** How long the watcher waits for the owner to make Chrome taller. */
+export const TALL_WAIT_MS = 2 * 60 * 1000
+export const TOO_SMALL = 'Chrome is too small for phone screenshots — maximize it.'
+/** Read-only: the tab's window height. */
+export const WINDOW_HEIGHT_SCRIPT = 'await Promise.resolve("JARVIS<<" + JSON.stringify({ h: innerHeight }) + ">>JARVIS")'
+
+/** The tab's height: from the page, or from a screenshot's size where the page runs no script. */
+export async function windowHeight(browser, tabId) {
+  try {
+    const r = scriptReply(textOf(await browser('javascript_tool', { tabId, action: 'javascript_exec', text: WINDOW_HEIGHT_SCRIPT })))
+    if (r && Number(r.h) > 0) return Number(r.h)
+  } catch {
+    // The page may refuse scripts (our own phone page does): use the screenshot.
+  }
+  const size = textOf(await browser('computer', { tabId, action: 'screenshot' })).match(/\((\d+)x(\d+)/)
+  return size ? Number(size[2]) : 0
+}
+
+/**
+ * Before any picture: is Chrome tall enough? If not, the owner is told
+ * (TOO_SMALL, on the jobs tray and out loud) and the window is checked again
+ * every 15 seconds for up to 2 minutes. Never resizes anything itself.
+ * Returns { ok, h }.
+ */
+export async function waitForTallWindow({ browser, sleep, now = () => Date.now() }, tabId, { onStep = () => {}, say = () => {}, cancelled = () => false } = {}) {
+  let h = await windowHeight(browser, tabId)
+  if (h >= MIN_WINDOW_HEIGHT) return { ok: true, h }
+  onStep(`${TOO_SMALL} (${h} px tall, needs ${MIN_WINDOW_HEIGHT})`)
+  say(TOO_SMALL)
+  const started = now()
+  while (now() - started < TALL_WAIT_MS && !cancelled()) {
+    await sleep(15000)
+    h = await windowHeight(browser, tabId)
+    if (h >= MIN_WINDOW_HEIGHT) return { ok: true, h }
+  }
+  return { ok: false, h }
+}
+
+const tooSmallProblem = (h) =>
+  `Chrome's window was ${h} px tall, under the ${MIN_WINDOW_HEIGHT} px phone screenshots need, and was not made taller within 2 minutes, so no pictures were saved.`
+
 /** The one sentence the owner hears. */
 export function readyLine({ name, builderName, check, screens, recorded }) {
   const parts = []
@@ -180,7 +223,7 @@ export function readyLine({ name, builderName, check, screens, recorded }) {
  * now(), random(), order, continueIn(leadId, builder) }.
  * Returns { report, speak, failed }.
  */
-export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = () => {}, cancelled = () => false } = {}) {
+export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = () => {}, say = () => {}, cancelled = () => false } = {}) {
   const { db, browser, sleep, now = () => Date.now(), random = Math.random } = deps
   const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
   const b = BUILDERS[builder]
@@ -265,9 +308,13 @@ export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = ()
     lines.push(fin.ok ? `Recorded as built: ${address}` : already ? `Already recorded as built: ${address}` : `Not recorded as built: ${fin.reason}`)
   }
 
-  onStep('taking the phone screenshots')
   let screens = 0
-  const shots = await phoneShots(deps, tabId)
+  const tall = await waitForTallWindow(deps, tabId, { onStep, say, cancelled })
+  let shots = { pngs: [], how: [], problem: tooSmallProblem(tall.h) }
+  if (tall.ok) {
+    onStep('taking the phone screenshots')
+    shots = await phoneShots(deps, tabId)
+  }
   const row = deps.db.prepare("SELECT id FROM demos WHERE business_id = ? AND template = ? AND state IN ('started', 'built') ORDER BY id DESC LIMIT 1").get(lead.id, builder)
   if (shots.pngs.length && row) {
     const saved = saveScreens(deps.db, deps.projectDir, lead, row.id, shots.pngs)
@@ -276,7 +323,8 @@ export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = ()
   }
   if (shots.problem) lines.push(`Screenshots stopped: ${shots.problem}`)
   lines.push('Nothing was published, sent or changed in the project.')
-  return { failed: false, report: lines.join('\n'), speak: readyLine({ name, builderName: b.name, check, screens, recorded }) }
+  const ready = readyLine({ name, builderName: b.name, check, screens, recorded })
+  return { failed: false, report: lines.join('\n'), speak: tall.ok ? ready : `${ready} Chrome was too small for the screenshots, sir.` }
 }
 
 /**
@@ -285,7 +333,7 @@ export async function watchBuild(deps, { leadId, builder, tabId }, { onStep = ()
  * deps: { db, projectDir, browser, sleep, phoneBase } where phoneBase is
  * http://localhost:<port>/demo-phone.
  */
-export async function ownScreens(deps, leadId) {
+export async function ownScreens(deps, leadId, ctx = {}) {
   const { db, browser, sleep } = deps
   const lead = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(leadId))
   const row = lead && db.prepare("SELECT id FROM demos WHERE business_id = ? AND (template IS NULL OR template NOT IN ('aistudio', 'lovable', 'bolt')) ORDER BY id DESC LIMIT 1").get(lead.id)
@@ -301,6 +349,10 @@ export async function ownScreens(deps, leadId) {
       await sleep(2500)
       // The page runs no script (demos-http.mjs), so the window's height is
       // read from a screenshot's reply ("captured screenshot (739x454, …)").
+      if (shot.n === 1) {
+        const tall = await waitForTallWindow(deps, tabId, ctx)
+        if (!tall.ok) return { ok: false, tooSmall: true, reason: tooSmallProblem(tall.h) }
+      }
       const size = textOf(await browser('computer', { tabId, action: 'screenshot' })).match(/\((\d+)x(\d+)/)
       const h = Math.min(PHONE_HEIGHT, size ? Number(size[2]) : 600)
       await browser('computer', { tabId, action: 'hover', coordinate: [PHONE_WIDTH + 40, 10] })
