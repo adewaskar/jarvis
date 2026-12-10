@@ -50,6 +50,16 @@ export function Settings() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const wanted = (e as CustomEvent<Tab>).detail
+      if (TABS.includes(wanted)) setTab(wanted)
+      setOpen(true)
+    }
+    window.addEventListener('necmi:settings', onOpen)
+    return () => window.removeEventListener('necmi:settings', onOpen)
+  }, [])
+
   if (phase === 'offline' || phase === 'boot') return null
 
   return (

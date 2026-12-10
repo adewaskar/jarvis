@@ -30,7 +30,7 @@ const TO_CLAUDE = /^(?:hey\s+)?(?:necmi[\s,]*)?(?:claude|klod|kolod)['’]?\s?(?
 
 /** Things only Claude's tools can do; these stay local even in Gemini mode. */
 const NEEDS_TOOLS =
-  /(?<!\p{L})(hatırla|unut|hafıza|whatsapp|vatsap|mesaj|youtube|spotify|aç$|çal$|kapat|göster|ekran|kamera|tema|pil|batarya|bilgisayar|ipconfig|hava|dolar|euro|kur)/iu
+  /(?<!\p{L})(hatırla|unut|hafıza|whatsapp|vatsap|mesaj|youtube|spotify|aç$|çal$|kapat|göster|ekran|kamera|tema|beceri|ajan|hakediş|ihale|mevzuat|pil|batarya|bilgisayar|ipconfig|hava|dolar|euro|kur)/iu
 
 /**
  * Where a question goes: { gemini: true, text } or { gemini: false, text }.

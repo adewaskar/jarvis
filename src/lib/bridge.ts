@@ -255,6 +255,8 @@ function dispatch(ws: WebSocket) {
       onNecmi?.(msg.state)
     } else if (msg.type === 'gemini' && msg.text) {
       onGeminiNote?.(msg.text)
+    } else if (msg.type === 'home') {
+      window.dispatchEvent(new CustomEvent('necmi:home', { detail: msg }))
     } else if (msg.type === 'folder' && msg.text) {
       onFolderNote?.(msg.text)
     } else if (msg.type === 'reminder' && msg.id && msg.text) {

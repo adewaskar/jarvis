@@ -301,7 +301,7 @@ export function matchApps(apps, wanted) {
   return []
 }
 
-async function startMenu() {
+export async function startMenu() {
   const { out } = await ps('@(Get-StartApps) | Select-Object Name,AppID | ConvertTo-Json -Compress')
   const list = JSON.parse(out || '[]')
   return Array.isArray(list) ? list : [list]

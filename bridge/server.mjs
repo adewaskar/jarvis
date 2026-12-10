@@ -23,6 +23,7 @@ import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, necmiState, nowLine, readableFolder, watchReminders } from './necmi.mjs'
 import { loadAgents, syncSkills } from './skills.mjs'
+import { handleHomeFrame } from './home.mjs'
 import { startWhisper, stopWhisper, transcribe, whisperReady, whisperStarting } from './whisper.mjs'
 import { geminiMode, geminiSession, handleGeminiFrame, route } from './gemini.mjs'
 import { homedir, tmpdir } from 'node:os'
@@ -1618,6 +1619,7 @@ wss.on('connection', (socket) => {
     }
 
     if (handleNecmiFrame(msg, send)) return
+    if (handleHomeFrame(msg, send, { skills: SKILLS, agents: AGENTS })) return
     if (handleGeminiFrame(msg, send, () => send({ type: 'necmi', state: necmiState() }))) return
 
     if (msg.type === 'ask' && typeof msg.text === 'string') {

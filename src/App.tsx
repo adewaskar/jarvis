@@ -32,6 +32,7 @@ import {
 import { startAnalyser, micLevel, resetMic } from './lib/audio'
 import { sendFrame, watchReminders } from './lib/bridge'
 import { CommandBar } from './ui/CommandBar'
+import { Home } from './ui/Home'
 import { ErrorBar } from './ui/ErrorBar'
 import { MIC_EVENT, Settings } from './ui/Settings'
 import { probeCapabilities } from './lib/capabilities'
@@ -806,6 +807,7 @@ export default function App() {
       <Boot />
       <Diagnostics />
       <CommandBar onSubmit={onTyped} />
+      <Home onSubmit={onTyped} />
       <Settings />
       <ErrorBar />
       <Ignition onStart={() => void powerOn()} />
