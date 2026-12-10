@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title JARVIS
+title NECMI
 cd /d "%~dp0"
 rem No MCP servers: the configured filesystem/git servers would expose every file on this PC.
 set "JARVIS_MCP_SERVERS=none"

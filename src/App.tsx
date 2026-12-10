@@ -63,7 +63,7 @@ const newId = () =>
 
 /** The same mishearings voice.ts accepts for the wake word — otherwise a turn
  *  that woke him as "travis" gets that word sent on to the model as a question. */
-const NAME = '(?:nec\\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye|jarvis)'
+const NAME = '(?:nec\\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye)'
 /** A bare vocative — "Jarvis", "hey jarvis" — with nothing asked. */
 const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|hay|hei|ey)?\\s*${NAME}[\\s,.!?]*$`, 'i')
 /** A leading vocative on a real command: "Jarvis, what's the weather". */

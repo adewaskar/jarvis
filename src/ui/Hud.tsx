@@ -215,7 +215,7 @@ export function Hud() {
           {connected.map((c) => (
             <div key={c} className="rail-item">
               <span className="tick" />
-              {c}
+              {c === 'jarvis' ? 'ekran' : c === 'jarvis_ui' ? 'arayüz' : c === 'jarvis_eyes' ? 'kamera' : c === 'jarvis_chrome' ? 'tarayıcı' : c}
             </div>
           ))}
           <div className="rail-item">
@@ -255,7 +255,7 @@ export function Hud() {
               <span className="spinner" />
               erişiliyor
             </span>
-            <span className="tool-name">{activeTool.replace(/[_-]/g, ' ')}</span>
+            <span className="tool-name">{activeTool.replace(/^jarvis/i, 'necmi').replace(/[_-]/g, ' ')}</span>
           </motion.div>
         )}
       </AnimatePresence>

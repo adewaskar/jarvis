@@ -78,7 +78,7 @@ const WAKE_DEBOUNCE = 1500
  * indication why. Better a rare false wake than a name that does not answer.
  */
 const WAKE =
-  /(?:^|\s)(?:hey|hi|ok|okay|hay|hei|ey|hu)?\s*(?:nec\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye|necmi'ye|necmiciğim|jarvis)(?=$|[\s,.!?'’])/i
+  /(?:^|\s)(?:hey|hi|ok|okay|hay|hei|ey|hu)?\s*(?:nec\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye|necmi'ye|necmiciğim)(?=$|[\s,.!?'’])/i
 
 /** Everything after the wake phrase, which is usually the actual command. */
 function afterWake(text: string): string {
@@ -268,7 +268,7 @@ const norm = (s: string) =>
  * would be the single most infuriating failure this file could have.
  */
 const OVERRIDE =
-  /(?:^|[\s,.!?])(dur|durdur|necmi|jarvis|iptal|yeter|sus|boş ver|boşver|vazgeç|stop)(?=$|[\s,.!?])/i
+  /(?:^|[\s,.!?])(dur|durdur|necmi|[iİ]ptal|yeter|sus|boş ver|boşver|vazgeç|stop)(?=$|[\s,.!?])/i
 
 /**
  * Words too common to be evidence of anything.

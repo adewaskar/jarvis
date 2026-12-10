@@ -270,7 +270,7 @@ export function pathProblem(target, { cwd, roots }) {
   const real = resolveReal(resolvePath(cwd, expanded))
   if (!real) return `${target} cannot be resolved`
   if (!roots.some((root) => inside(root, real))) {
-    return `${target} is outside the folders JARVIS may use`
+    return `${target} is outside the folders Necmi may use`
   }
   const home = realpathSync(homedir())
   if (inside(home, real)) {
@@ -296,7 +296,7 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
     return {
       allow: false,
       reason:
-        'Blocked: JARVIS is running in read-only mode and cannot take actions' +
+        'Blocked: Necmi is running in read-only mode and cannot take actions' +
         ' that change anything. Tell the user this action is unavailable' +
         ' until they enable write access on the machine.',
     }

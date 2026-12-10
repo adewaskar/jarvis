@@ -328,7 +328,7 @@ const enforcePolicy = async (input) => {
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
-const PROMPT_CORE = `You are Necmi (written NECMİ), a Turkish-speaking voice assistant. Your name is Necmi, never JARVIS. You are speaking out loud to one person.
+const PROMPT_CORE = `You are Necmi (written NECMİ), a Turkish-speaking voice assistant. Your name is Necmi. You are speaking out loud to one person.
 
 LANGUAGE. Always speak Turkish (Türkçe), even though these instructions are in English. Every example line below is English only for illustration; say its Turkish equivalent. Address the user as "efendim" where the
 rules below say "sir". Read numbers, dates and money amounts the Turkish way.
@@ -1399,7 +1399,7 @@ wss.on('connection', (socket) => {
               // Every word of this can end up spoken, so it carries no command
               // to read out — the persona is forbidden from saying one aloud.
               message:
-                'Blocked: JARVIS is running in read-only mode and cannot take' +
+                'Blocked: Necmi is running in read-only mode and cannot take' +
                 ' actions that change anything. Tell the user this action is' +
                 ' unavailable until they enable write access on the machine.',
             }
