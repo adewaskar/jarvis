@@ -21,7 +21,9 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
-import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, necmiState, nowLine, watchReminders } from './necmi.mjs'
+import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, necmiState, nowLine, readableFolder, watchReminders } from './necmi.mjs'
+import { loadAgents, syncSkills } from './skills.mjs'
+import { startWhisper, stopWhisper, transcribe, whisperReady, whisperStarting } from './whisper.mjs'
 import { geminiMode, geminiSession, handleGeminiFrame, route } from './gemini.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -297,18 +299,36 @@ const TOOL_ROOTS = fileRoots({
     .filter(Boolean),
 })
 
+/** The user's skills, copied to where Necmi may read them, and their agents. */
+let SKILLS = []
+let AGENTS = {}
+try {
+  SKILLS = syncSkills(WORKSPACE)
+  AGENTS = loadAgents()
+  console.log(`[necmi] ${SKILLS.length} skills, ${Object.keys(AGENTS).length} agents`)
+} catch (err) {
+  console.error('[necmi] skills unavailable:', err?.message ?? err)
+}
+
 /**
  * The enforcement point. A PreToolUse hook runs before every tool call,
  * including the ones the CLI would otherwise approve on its own without
  * consulting canUseTool — see policy.mjs for the measurement.
  */
 const enforcePolicy = async (input) => {
+  // The folder opened in settings is for reading only.
+  const folder = ['Read', 'Grep', 'Glob'].includes(input.tool_name) ? readableFolder() : null
   const verdict = checkToolUse(input.tool_name, input.tool_input, {
     allowWrites: ALLOW_WRITES,
     cwd: WORKSPACE,
-    roots: TOOL_ROOTS,
+    roots: folder ? [...TOOL_ROOTS, folder] : TOOL_ROOTS,
   })
   let reason = verdict.allow ? null : verdict.reason
+  // Only the agents defined here, which hold reading tools; the built-in ones
+  // would inherit everything.
+  if (['Agent', 'Task'].includes(input.tool_name) && !Object.hasOwn(AGENTS, input.tool_input?.subagent_type ?? '')) {
+    reason = `Blocked: choose one of these agents: ${Object.keys(AGENTS).join(', ')}.`
+  }
   if (!reason && input.tool_name === 'WebFetch') {
     const problem = await fetchTargetProblem(input.tool_input?.url)
     if (problem) reason = `Blocked: that address cannot be fetched (${problem}).`
@@ -749,7 +769,15 @@ const handleRequest = async (req, res) => {
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey())
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
+    return res.end(
+      JSON.stringify({
+        ok: true,
+        tts: eleven,
+        stt: eleven || whisperReady(),
+        starting: whisperStarting(),
+        engine: whisperReady() ? 'whisper' : eleven ? 'elevenlabs' : null,
+      }),
+    )
   }
 
   // Serve local image files to the page. Screenshots and generated art land on
@@ -958,9 +986,10 @@ const handleRequest = async (req, res) => {
   // touches this endpoint; this is only for the words.
   if (req.method === 'POST' && req.url === '/stt') {
     const key = elevenKey()
-    if (!key) {
+    const local = whisperReady()
+    if (!key && !local) {
       res.writeHead(503, cors)
-      return res.end('no elevenlabs key')
+      return res.end('no speech engine')
     }
 
     const type = req.headers['content-type'] || 'audio/webm'
@@ -987,6 +1016,18 @@ const handleRequest = async (req, res) => {
     if (size < 1200) {
       res.writeHead(200, { ...cors, 'content-type': 'application/json' })
       return res.end(JSON.stringify({ text: '' }))
+    }
+
+    if (local) {
+      try {
+        const text = await transcribe(Buffer.concat(chunks))
+        res.writeHead(200, { ...cors, 'content-type': 'application/json' })
+        return res.end(JSON.stringify({ text }))
+      } catch (err) {
+        console.error('[necmi] whisper:', err?.message ?? err)
+        res.writeHead(502, cors)
+        return res.end('whisper failed')
+      }
     }
 
     try {
@@ -1080,6 +1121,14 @@ server.on('error', (err) => {
   process.exit(1)
 })
 await new Promise((resolve) => server.listen(PORT, HOST, resolve))
+
+void startWhisper().catch((err) => console.error('[necmi] whisper:', err?.message ?? err))
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    stopWhisper()
+    process.exit(0)
+  })
+}
 
 const LOOPBACK = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost'
 const bound = server.address()
@@ -1305,7 +1354,7 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn({ type: 'tool', name })
   }
 
-  const necmi = necmiSession()
+  const necmi = necmiSession({ skills: SKILLS })
   const gemini = geminiSession()
   const stopReminders = watchReminders(send)
   let apiFailure = null
@@ -1354,6 +1403,7 @@ wss.on('connection', (socket) => {
       // Only the built-ins JARVIS uses. Everything else is not merely denied
       // but absent from the model's context. See builtinTools in policy.mjs.
       tools: builtinTools(ALLOW_WRITES),
+      agents: AGENTS,
       hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
       // No filesystem settings at all. Left to its default the SDK loads
       // ~/.claude/settings.json and settings.local.json exactly as the CLI

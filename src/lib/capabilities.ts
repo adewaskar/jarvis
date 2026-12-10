@@ -22,6 +22,8 @@ export type Capabilities = {
   stt: boolean
   /** ElevenLabs text-to-speech is reachable via the bridge. */
   tts: boolean
+  /** Which recogniser sits behind `stt`. */
+  engine?: 'whisper' | 'elevenlabs' | null
 }
 
 /** Browser-only until the probe says otherwise. Safe default: the app works. */
@@ -44,6 +46,8 @@ export function capabilitiesProbed(): boolean {
  * engine. Never throws: a failed probe simply leaves the browser fallback in
  * place, which is the correct behaviour when the bridge is unreachable.
  */
+let recheck = 0
+
 export async function probeCapabilities(): Promise<Capabilities> {
   if (BACKEND !== 'bridge') {
     // No bridge to ask. Direct mode has no server-side speech, so browser only.
@@ -56,8 +60,18 @@ export async function probeCapabilities(): Promise<Capabilities> {
       signal: AbortSignal.timeout(3000),
     })
     if (res.ok) {
-      const h = (await res.json()) as { stt?: boolean; tts?: boolean }
-      current = { stt: Boolean(h.stt), tts: Boolean(h.tts) }
+      const h = (await res.json()) as { stt?: boolean; tts?: boolean; engine?: Capabilities['engine']; starting?: boolean }
+      current = { stt: Boolean(h.stt), tts: Boolean(h.tts), engine: h.engine ?? null }
+      // Whisper takes a moment to load. Move over to it once it has.
+      if (h.starting) {
+        clearTimeout(recheck)
+        recheck = window.setTimeout(() => {
+          const before = current.engine
+          void probeCapabilities().then((c) => {
+            if (c.engine !== before) window.dispatchEvent(new Event('necmi:mic'))
+          })
+        }, 3000)
+      }
     }
   } catch {
     // Bridge down or slow — stay on the browser engines rather than blocking
@@ -65,6 +79,27 @@ export async function probeCapabilities(): Promise<Capabilities> {
   }
   probed = true
   return current
+}
+
+const STT_KEY = 'necmi.stt'
+
+/** The user would rather use the browser's recogniser. */
+export function prefersBrowserStt(): boolean {
+  return localStorage.getItem(STT_KEY) === 'browser'
+}
+
+export function setPrefersBrowserStt(on: boolean): void {
+  if (on) localStorage.setItem(STT_KEY, 'browser')
+  else localStorage.removeItem(STT_KEY)
+}
+
+/** Whether speech goes through the bridge rather than the browser. */
+export const usesBridgeStt = () => current.stt && !prefersBrowserStt()
+
+/** Who is listening, in the user's words. */
+export function listenerLabel(): string {
+  if (!usesBridgeStt()) return 'Tarayıcı'
+  return current.engine === 'whisper' ? 'Whisper (yerel)' : 'ElevenLabs'
 }
 
 /** A short human label for the HUD: what voice stack is actually in play. */

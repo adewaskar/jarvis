@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
-import { sendFrame, watchGeminiNote, watchNecmi, isConnected, type NecmiState } from '../lib/bridge'
+import { sendFrame, watchFolderNote, watchGeminiNote, watchNecmi, isConnected, type NecmiState } from '../lib/bridge'
+import { listenerLabel, caps, prefersBrowserStt, setPrefersBrowserStt, usesBridgeStt } from '../lib/capabilities'
 import { micId, micLevel, setMicId, startAnalyser } from '../lib/audio'
 import {
   candidateVoices,
@@ -86,6 +87,7 @@ export function Settings() {
             {tab === 'GENEL' && state && (
               <>
                 <General {...state.settings} />
+                <Folder folder={state.settings.folder} />
                 <Gemini {...state.gemini} />
               </>
             )}
@@ -96,6 +98,31 @@ export function Settings() {
         </div>
       )}
     </>
+  )
+}
+
+function Folder({ folder }: { folder: string }) {
+  const [path, setPath] = useState(folder)
+  const [note, setNote] = useState('')
+  useEffect(() => watchFolderNote(setNote), [])
+  return (
+    <form
+      className="set-body set-section"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!sendFrame({ type: 'necmi_folder', folder: path.trim() })) setNote('Köprü bağlantısı yok.')
+      }}
+    >
+      <label>
+        NECMİ’NİN OKUYABİLECEĞİ KLASÖR
+        <input value={path} maxLength={260} placeholder="boş: hiçbir klasör" onChange={(e) => setPath(e.target.value)} />
+      </label>
+      <p className="set-note">
+        Necmi bu klasörü yalnızca okur. Hakediş klasörünü değil, ayrı bir kopya klasör seçin. Metin ve PDF okuyabilir.
+      </p>
+      <button type="submit">KLASÖRÜ KAYDET</button>
+      {note && <p className="set-note">{note}</p>}
+    </form>
   )
 }
 
@@ -141,7 +168,7 @@ function Gemini({ mode, model, hasKey }: NecmiState['gemini']) {
   const send = (frame: Record<string, unknown>, wait = '') =>
     setNote(sendFrame(frame) ? wait : 'Köprü bağlantısı yok.')
   return (
-    <div className="set-body set-gemini">
+    <div className="set-body set-section">
       <label>
         MODEL
         <select
@@ -200,6 +227,7 @@ function Audio() {
   const [voice, setVoice] = useState(currentVoiceName())
   const [rate, setRate] = useState(speechRate())
   const [testing, setTesting] = useState(false)
+  const [byBrowser, setByBrowser] = useState(prefersBrowserStt())
 
   useEffect(() => {
     const list = () =>
@@ -238,9 +266,31 @@ function Audio() {
           ))}
         </select>
       </label>
+      {!usesBridgeStt() && (
+        <p className="set-note">
+          Seçim ses göstergesi içindir. Tarayıcının konuşma tanıması her zaman Windows’un varsayılan mikrofonunu dinler.
+        </p>
+      )}
+      <label>
+        SES TANIMA
+        <select
+          value={byBrowser ? 'browser' : 'whisper'}
+          onChange={(e) => {
+            const on = e.target.value === 'browser'
+            setPrefersBrowserStt(on)
+            setByBrowser(on)
+            window.dispatchEvent(new Event(MIC_EVENT))
+          }}
+        >
+          <option value="whisper">Whisper (tamamen yerel)</option>
+          <option value="browser">Tarayıcı</option>
+        </select>
+      </label>
       <p className="set-note">
-        Seçim ses göstergesi içindir. Konuşma tanıma her zaman Windows’un varsayılan mikrofonunu dinler; onu Windows
-        Ses ayarlarından değiştirin.
+        Şu an dinleyen: {listenerLabel()}.
+        {usesBridgeStt() && caps().engine === 'whisper'
+          ? ' Sesiniz bilgisayardan çıkmaz.'
+          : ' Sesiniz tanınmak üzere internete gönderilir.'}
       </p>
       <button onClick={() => setTesting((t) => !t)}>{testing ? 'TESTİ BİTİR' : 'MİKROFONU DENE'}</button>
       {testing && <MicTest />}
@@ -344,6 +394,7 @@ function About() {
     const s = useStore.getState()
     const report = {
       surum: VERSION,
+      sesTanima: listenerLabel(),
       kopru: isConnected(),
       internet: navigator.onLine,
       durum: s.phase,

@@ -184,7 +184,7 @@ export function decideTool(name, allowWrites = false) {
  * which is exactly what read-only mode withholds.
  */
 export function builtinTools(allowWrites = false) {
-  const reads = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
+  const reads = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch', 'Agent']
   return allowWrites ? [...reads, 'Bash', 'Write', 'Edit', 'NotebookEdit'] : reads
 }
 
@@ -210,7 +210,9 @@ const PATH_FIELDS = {
  * but JARVIS_FILE_ROOTS can widen the roots to the whole home directory, and a
  * page JARVIS has just read is exactly the thing that would ask for them.
  */
-const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.claude', '.config/gh', '.config/gcloud']
+// "claude code" is the user's working documents rather than a credential store,
+// but the rule is the same: never, whatever the roots say.
+const SECRET_DIRS = ['claude code', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.claude', '.config/gh', '.config/gcloud']
 const SECRET_FILES = /^(\.env(\..*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.claude\.json|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|kdbx))$/i
 
 /**
@@ -281,7 +283,7 @@ export function pathProblem(target, { cwd, roots }) {
     // Lower-cased: on a case-insensitive volume ~/.SSH is ~/.ssh.
     const rel = relative(home, real).split(sep).join('/').toLowerCase()
     if (SECRET_DIRS.some((d) => rel === d || rel.startsWith(d + '/'))) {
-      return `${target} holds credentials`
+      return `${target} is a protected folder`
     }
   }
   if (SECRET_FILES.test(basename(real))) return `${target} holds credentials`

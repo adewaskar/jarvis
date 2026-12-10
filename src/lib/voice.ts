@@ -2,7 +2,8 @@ import { BRIDGE_HTTP_URL } from '../config'
 import { getMic } from './audio'
 import { speakingNow, speakingSince } from './tts'
 import { startVad, type Vad } from './vad'
-import { caps } from './capabilities'
+import { caps, listenerLabel, probeCapabilities, usesBridgeStt } from './capabilities'
+import { toWav } from './wav'
 
 /**
  * The voice loop.
@@ -397,8 +398,8 @@ export async function startVoice(h: VoiceHandlers): Promise<Voice> {
     )
     return { stop: () => {}, live: () => false }
   }
-  diag.engine = caps().stt ? 'elevenlabs' : 'browser'
-  return caps().stt ? startElevenVoice(h) : startBrowserVoice(h)
+  diag.engine = listenerLabel()
+  return usesBridgeStt() ? startElevenVoice(h) : startBrowserVoice(h)
 }
 
 /** VAD + ElevenLabs Scribe. */
@@ -421,6 +422,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    */
   const pendingAudio: Blob[] = []
   let draining = false
+  /** Refusals in a row from the speech endpoint. */
+  let failures = 0
 
   /**
    * Transcripts become turns here rather than one-per-segment.
@@ -449,13 +452,20 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
     if (mode === 'deaf') return
     const t0 = performance.now()
     try {
+      const body = caps().engine === 'whisper' ? await toWav(blob) : blob
       const res = await fetch(`${BRIDGE_HTTP_URL}/stt`, {
         method: 'POST',
-        headers: { 'content-type': blob.type || 'audio/webm' },
-        body: blob,
+        headers: { 'content-type': body.type || 'audio/webm' },
+        body,
       })
       diag.idleMs = Math.round(performance.now() - t0)
+      if (res.ok) failures = 0
       if (!res.ok) {
+        // The local recogniser has gone. Ask the bridge what is left and start
+        // again on it, which without a key means the browser's own.
+        if (++failures === 2) {
+          void probeCapabilities().then(() => window.dispatchEvent(new Event('necmi:mic')))
+        }
         diag.restarts++
         diag.lastError = `stt ${res.status}`
         drop(`transcription failed (${res.status})`)

@@ -443,7 +443,7 @@ kbd {
   font-size: 14px;
   color: #eaf9ff;
 }
-.set-gemini { margin-top: 24px; padding-top: 18px; border-top: 1px solid color-mix(in srgb, var(--interface) 25%, transparent); }
+.set-section { margin-top: 24px; padding-top: 18px; border-top: 1px solid color-mix(in srgb, var(--interface) 25%, transparent); }
 .gemini-badge { padding: 2px 8px; border: 1px solid currentColor; letter-spacing: 0.2em; }
 .set-test { width: 100%; }
 .set-meter { height: 10px; margin-bottom: 8px; background: rgba(0, 229, 255, 0.12); }

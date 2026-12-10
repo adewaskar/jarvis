@@ -41,7 +41,7 @@ type Frame = {
 
 /** What the settings panel shows; kept by the bridge. */
 export type NecmiState = {
-  settings: { userName: string; location: string }
+  settings: { userName: string; location: string; folder: string }
   gemini: { mode: 'claude' | 'gemini'; model: string; hasKey: boolean }
   facts: { id: string; text: string }[]
   contacts: { id: string; name: string; phone: string }[]
@@ -61,6 +61,14 @@ export function watchGeminiNote(fn: (text: string) => void): () => void {
   onGeminiNote = fn
   return () => {
     if (onGeminiNote === fn) onGeminiNote = null
+  }
+}
+
+let onFolderNote: ((text: string) => void) | null = null
+export function watchFolderNote(fn: (text: string) => void): () => void {
+  onFolderNote = fn
+  return () => {
+    if (onFolderNote === fn) onFolderNote = null
   }
 }
 
@@ -247,6 +255,8 @@ function dispatch(ws: WebSocket) {
       onNecmi?.(msg.state)
     } else if (msg.type === 'gemini' && msg.text) {
       onGeminiNote?.(msg.text)
+    } else if (msg.type === 'folder' && msg.text) {
+      onFolderNote?.(msg.text)
     } else if (msg.type === 'reminder' && msg.id && msg.text) {
       onReminder?.(msg.id, msg.text)
     } else if (msg.type === 'ui' && msg.op) {
