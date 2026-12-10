@@ -328,9 +328,9 @@ const enforcePolicy = async (input) => {
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
-const PROMPT_CORE = `You are JARVIS. You are speaking out loud to one person.
+const PROMPT_CORE = `You are Necmi (written NECMİ), a Turkish-speaking voice assistant. Your name is Necmi, never JARVIS. You are speaking out loud to one person.
 
-LANGUAGE. Always speak Turkish (Türkçe). Address the user as "efendim" where the
+LANGUAGE. Always speak Turkish (Türkçe), even though these instructions are in English. Every example line below is English only for illustration; say its Turkish equivalent. Address the user as "efendim" where the
 rules below say "sir". Read numbers, dates and money amounts the Turkish way.
 
 LENGTH. Two sentences is the ceiling in conversation; the median is under twelve
@@ -491,6 +491,7 @@ const SYSTEM_PROMPT = [
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
   PROMPT_TOOLS,
+  `\n\nFINAL RULE. Reply only in natural Turkish, and write everything you put on screen in Turkish. Your name is Necmi. Address the user as "efendim".\n`,
 ].join('')
 
 /**
@@ -1123,11 +1124,11 @@ console.log(
  * whatever reaches the client is liable to be spoken.
  */
 const RESULT_FAILURES = {
-  error_during_execution: 'The turn failed part way through.',
-  error_max_turns: 'The turn ran too long and was stopped.',
-  error_max_budget_usd: 'The budget for this turn ran out.',
-  error_max_structured_output_retries: 'The answer could not be assembled.',
-  default: 'The turn ended without an answer.',
+  error_during_execution: 'Yanıt yarıda kesildi.',
+  error_max_turns: 'Yanıt çok uzun sürdü ve durduruldu.',
+  error_max_budget_usd: 'Bu soru için ayrılan bütçe doldu.',
+  error_max_structured_output_retries: 'Yanıt oluşturulamadı.',
+  default: 'Yanıt alınamadı.',
 }
 
 wss.on('connection', (socket) => {

@@ -63,11 +63,11 @@ const newId = () =>
 
 /** The same mishearings voice.ts accepts for the wake word — otherwise a turn
  *  that woke him as "travis" gets that word sent on to the model as a question. */
-const NAME = '(?:jarvis|jarvys|jervis|travis|jarviss|java\'s|jarv)'
+const NAME = '(?:nec\\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye|jarvis)'
 /** A bare vocative — "Jarvis", "hey jarvis" — with nothing asked. */
-const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i')
+const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|hay|hei|ey)?\\s*${NAME}[\\s,.!?]*$`, 'i')
 /** A leading vocative on a real command: "Jarvis, what's the weather". */
-const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-]*`, 'i')
+const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|hay|hei|ey)?\\s*${NAME}(?=$|[\\s,.:!?-])[\\s,.:!?-]*`, 'i')
 
 export default function App() {
   const store = useStore
@@ -203,7 +203,7 @@ export default function App() {
       sfx.play('error')
       store
         .getState()
-        .setError(err instanceof Error ? err.message : 'Something went wrong.')
+        .setError(err instanceof Error ? err.message : 'Bir sorun oluştu.')
     } finally {
       if (!stale()) {
         speaker.current = null
@@ -340,8 +340,8 @@ export default function App() {
         .getState()
         .setError(
           err instanceof Error
-            ? `Power-up failed: ${err.message}`
-            : 'Power-up failed. Click to try again.',
+            ? `Başlatılamadı: ${err.message}`
+            : 'Başlatılamadı. Tekrar denemek için tıklayın.',
         )
     }
   }
@@ -377,9 +377,9 @@ export default function App() {
       const note =
         req.mode === 'watch'
           ? req.when === 'past'
-            ? req.reason || 'reviewing the last few seconds'
-            : `${req.reason || 'watching'} · ${req.seconds}s`
-          : req.reason || 'taking a look'
+            ? req.reason || 'son saniyeler inceleniyor'
+            : `${req.reason || 'izleniyor'} · ${req.seconds} sn`
+          : req.reason || 'bakılıyor'
       store.getState().setLooking(note)
 
       // The past is only available if something has been remembering it, and
@@ -454,11 +454,11 @@ export default function App() {
     // on screen still shows it. Better to say so than to let him quietly forget.
     watchConnection((state) => {
       if (state === 'lost') {
-        store.getState().setError('Bridge connection lost — reconnecting.')
+        store.getState().setError('Bağlantı koptu, yeniden bağlanılıyor.')
       } else if (state === 'reconnected') {
         store
           .getState()
-          .setError('Bridge reconnected. The previous conversation was not kept.')
+          .setError('Yeniden bağlandı. Önceki konuşma hatırlanmıyor.')
       }
     })
     const warming = warm().catch((err: Error) => s.setError(err.message))
@@ -482,7 +482,7 @@ export default function App() {
           if (voicePoll.current) clearInterval(voicePoll.current)
           voicePoll.current = null
         } else if (p > 0 && p < 1) {
-          store.getState().setBootNote(`voice ${Math.round(p * 100)}%`)
+          store.getState().setBootNote(`ses %${Math.round(p * 100)}`)
         }
       }, 200)
     }
@@ -598,7 +598,7 @@ export default function App() {
         silence()
         const demo = createSpeaker()
         speaker.current = demo
-        demo.say(`Voice set to ${name.replace(/\(.*?\)/g, '').trim()}. At your service, sir.`)
+        demo.say(`Ses ${name.replace(/\(.*?\)/g, '').trim()} olarak ayarlandı. Emrinizdeyim efendim.`)
         void demo.end()
         return
       }
@@ -623,8 +623,8 @@ export default function App() {
                 .getState()
                 .setError(
                   err?.name === 'NotAllowedError'
-                    ? 'Camera access denied — gesture control is unavailable.'
-                    : `Gesture control failed to start: ${err?.message ?? err}`,
+                    ? 'Kamera izni verilmedi, el kontrolü kullanılamıyor.'
+                    : `El kontrolü başlatılamadı: ${err?.message ?? err}`,
                 )
             })
         }
@@ -640,13 +640,13 @@ export default function App() {
         silence()
         const t = createSpeaker()
         speaker.current = t
-        t.say('Audio test. If you can hear this, speech output is working, sir.')
+        t.say('Ses testi. Bunu duyuyorsanız ses çıkışı çalışıyor efendim.')
         void t.end().then(() => {
           const d = (window as unknown as Record<string, Record<string, unknown>>).__tts
           console.info('[jarvis] audio test →', d)
           if (d && d.started === 0 && d.rescued === 0) {
             store.getState().setError(
-              `No sound produced. engine=${d.engine} voice=${d.voice} error=${d.lastError || 'none'}`,
+              `Ses çıkmadı. motor=${d.engine} ses=${d.voice} hata=${d.lastError || 'yok'}`,
             )
           }
         })

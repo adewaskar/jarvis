@@ -78,7 +78,7 @@ const WAKE_DEBOUNCE = 1500
  * indication why. Better a rare false wake than a name that does not answer.
  */
 const WAKE =
-  /(?:^|\s)(?:hey|hi|ok|okay|yo|hay|hei|ey)?\s*(?:jarvis|jarvys|jervis|jarvis's|travis|jarviss|java's|jarv|carvis|cervis|carviş|cerviş|jarviş|carvıs)(?=$|[\s,.!?])/i
+  /(?:^|\s)(?:hey|hi|ok|okay|hay|hei|ey|hu)?\s*(?:nec\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye|necmi'ye|necmiciğim|jarvis)(?=$|[\s,.!?'’])/i
 
 /** Everything after the wake phrase, which is usually the actual command. */
 function afterWake(text: string): string {
@@ -123,7 +123,7 @@ function afterWake(text: string): string {
  * last word of a real request.
  */
 const CONTINUES =
-  /\b(and|or|but|so|because|since|if|when|while|that|which|who|whose|to|of|in|on|at|by|for|with|from|about|into|onto|over|under|between|through|the|a|an|my|your|his|her|its|our|their|is|are|was|were|be|been|do|does|did|have|has|had|can|could|would|should|will|shall|might|must|like|than|then|as|very|really|just|some|any|all|both|either|neither)$/i
+  /^(ve|veya|ya|yahut|ama|fakat|ancak|lakin|çünkü|eğer|hem|bir|bu|şu|çok|daha|en|her|ile|için|gibi|kadar)$/i
 
 /** Trailing punctuation a transcriber emits mid-thought. */
 const TRAILS = /[,;:–—-]$/
@@ -173,9 +173,10 @@ function holdFor(text: string): number {
   if (/[.!?]$/.test(text)) return 0
   if (TRAILS.test(text.trim())) return CONTINUE_MS
   if (CONTINUES.test(words[words.length - 1])) return CONTINUE_MS
-  // One or two words is usually the start of something, not the whole of it —
+  // One word is usually the start of something, not the whole of it (two words is
+  // often a complete Turkish question: "Saat kaç") —
   // except for the short commands that genuinely are complete.
-  if (words.length <= 2 && !OVERRIDE.test(text)) return CONTINUE_MS
+  if (words.length <= 1 && !OVERRIDE.test(text)) return CONTINUE_MS
   return SETTLE_MS
 }
 
@@ -256,8 +257,8 @@ function makeAssembler(h: {
 
 const norm = (s: string) =>
   s
-    .toLowerCase()
-    .replace(/[^a-z0-9' ]+/g, ' ')
+    .toLocaleLowerCase('tr')
+    .replace(/[^\p{L}\p{N} ]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -267,7 +268,7 @@ const norm = (s: string) =>
  * would be the single most infuriating failure this file could have.
  */
 const OVERRIDE =
-  /\b(stop|wait|jarvis|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no)\b/i
+  /(?:^|[\s,.!?])(dur|durdur|necmi|jarvis|iptal|yeter|sus|boş ver|boşver|vazgeç|stop)(?=$|[\s,.!?])/i
 
 /**
  * Words too common to be evidence of anything.
@@ -279,12 +280,10 @@ const OVERRIDE =
  * Only distinctive words count as proof he is hearing himself.
  */
 const STOP = new Set(
-  ('a an the and or but so of to in on at by for with from is are was were be ' +
-    'it its this that these those i you he she we they me him her them my your ' +
-    'our their what which who how why when where do does did can could would ' +
-    'should will shall not no yes if then than as about into over under out up ' +
-    'down one two three first second third now here there just very really got ' +
-    'get have has had say said tell me okay ok well right').split(' '),
+  ('ve veya ya da de mi mı mu mü ne nasıl neden niye niçin kim kime nerede nereye hangi kaç ' +
+    'bir bu şu o ben sen biz siz onlar bana sana ona beni seni onu benim senin onun bunu şunu ' +
+    'için ile gibi kadar ama fakat çünkü eğer ki daha en çok az var yok evet hayır olur oldu ' +
+    'olan olarak sonra önce şimdi burada orada bunun şunun her hiç şey efendim tamam peki').split(' '),
 )
 
 /**
@@ -393,8 +392,8 @@ export async function startVoice(h: VoiceHandlers): Promise<Voice> {
     diag.lastError = 'mic'
     h.onError(
       err instanceof DOMException && err.name === 'NotAllowedError'
-        ? 'Microphone access denied — voice input is unavailable.'
-        : 'No microphone available.',
+        ? 'Mikrofon izni verilmedi, sizi duyamıyorum.'
+        : 'Mikrofon bulunamadı.',
     )
     return { stop: () => {}, live: () => false }
   }
@@ -603,7 +602,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   const Ctor =
     (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition
   if (!Ctor) {
-    h.onError('This browser has no speech recognition — use Chrome or Edge, or add an ElevenLabs key.')
+    h.onError('Bu tarayıcıda konuşma tanıma yok. Edge veya Chrome kullanın.')
     return { stop: () => {}, live: () => false }
   }
 
@@ -773,7 +772,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
         stopped = true
         diag.running = false
-        h.onError('Microphone access was refused — voice input is unavailable.')
+        h.onError('Mikrofon izni verilmedi, sizi duyamıyorum.')
       }
     }
     rec.onend = () => {

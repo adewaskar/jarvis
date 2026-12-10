@@ -17,11 +17,11 @@ import { diag } from '../lib/hands'
  */
 
 const MOVES: { gesture: string; hand: string; does: string }[] = [
-  { gesture: 'point', hand: '☝', does: 'move the cursor' },
-  { gesture: 'pinch', hand: '🤏', does: 'grab a blade · move it · press' },
-  { gesture: 'open', hand: '🖐', does: 'let go' },
-  { gesture: 'peace', hand: '✌', does: 'two fingers up-down to scroll' },
-  { gesture: 'frame', hand: '📐', does: 'two L-corners to resize' },
+  { gesture: 'point', hand: '☝', does: 'imleci hareket ettir' },
+  { gesture: 'pinch', hand: '🤏', does: 'pencereyi tut · taşı · bas' },
+  { gesture: 'open', hand: '🖐', does: 'bırak' },
+  { gesture: 'peace', hand: '✌', does: 'iki parmakla kaydır' },
+  { gesture: 'frame', hand: '📐', does: 'iki L köşesiyle boyutlandır' },
 ]
 
 /** How long the legend stays after the first successful press. */
@@ -63,16 +63,16 @@ export function GestureGuide({ live }: { live: boolean }) {
           exit={{ opacity: 0, y: 8, filter: 'blur(6px)', transition: { duration: 0.5 } }}
           transition={{ type: 'spring', stiffness: 260, damping: 28 }}
         >
-          <div className="gguide-head">HAND CONTROL</div>
+          <div className="gguide-head">EL KONTROLÜ</div>
           {MOVES.map((m) => (
             <div key={m.gesture} className="gguide-row">
               <span className="gguide-icon">{m.hand}</span>
-              <span className="gguide-name">{m.gesture}</span>
+              <span className="gguide-name">{{ point: 'işaret', pinch: 'çimdik', open: 'açık el', peace: 'iki parmak', frame: 'çerçeve' }[m.gesture]}</span>
               <span className="gguide-does">{m.does}</span>
             </div>
           ))}
           <div className="gguide-foot">
-            grab a blade by its bar · <kbd>G</kbd> to stop
+            pencereyi üst çubuğundan tutun · <kbd>G</kbd> kapatır
           </div>
         </motion.div>
       )}
