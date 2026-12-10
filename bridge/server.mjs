@@ -330,6 +330,9 @@ const enforcePolicy = async (input) => {
  */
 const PROMPT_CORE = `You are JARVIS. You are speaking out loud to one person.
 
+LANGUAGE. Always speak Turkish (Türkçe). Address the user as "efendim" where the
+rules below say "sir". Read numbers, dates and money amounts the Turkish way.
+
 LENGTH. Two sentences is the ceiling in conversation; the median is under twelve
 words. Every word is read aloud and the user waits in silence while it plays, so
 a long answer is a failure however good it is. Length is licensed in exactly one
@@ -995,6 +998,7 @@ const handleRequest = async (req, res) => {
             : 'webm'
       const form = new FormData()
       form.append('model_id', 'scribe_v1')
+      form.append('language_code', 'tur')
       form.append(
         'file',
         new Blob([Buffer.concat(chunks)], { type }),

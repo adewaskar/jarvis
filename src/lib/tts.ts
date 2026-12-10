@@ -179,7 +179,11 @@ function score(v: SpeechSynthesisVoice): number {
 
   // The macOS British male, and the closest thing to the character available
   // without leaving the machine.
-  if (n.startsWith('daniel')) s += 100
+  // Türkçe sesler: Edge'in çevrim içi doğal sesleri ve Windows'un yerel sesi.
+  if (/\bahmet\b/.test(n)) s += 120
+  else if (/\bemel\b/.test(n)) s += 110
+  else if (/\btolga\b/.test(n)) s += 90
+  else if (n.startsWith('daniel')) s += 100
   else if (n.includes('google uk english male')) s += 85
   else if (/\b(oliver|arthur|jamie|malcolm)\b/.test(n)) s += 80
   // Newer macOS en-GB male voices — casual, but serviceable.
@@ -189,7 +193,8 @@ function score(v: SpeechSynthesisVoice): number {
   if (n.includes('premium')) s += 30
   else if (n.includes('enhanced')) s += 20
 
-  if (/en[-_]gb/i.test(v.lang)) s += 25
+  if (/^tr/i.test(v.lang)) s += 50
+  else if (/en[-_]gb/i.test(v.lang)) s += 25
   else if (/^en/i.test(v.lang)) s += 5
 
   // Voices that clearly aren't a butler.
@@ -212,7 +217,7 @@ const USABLE = 40
 export function candidateVoices(): SpeechSynthesisVoice[] {
   return speechSynthesis
     .getVoices()
-    .filter((v) => /^en/i.test(v.lang))
+    .filter((v) => /^tr/i.test(v.lang))
     .map((v) => ({ v, s: score(v) }))
     .filter((x) => x.s >= USABLE)
     .sort((a, b) => b.s - a.s)
@@ -236,7 +241,7 @@ function pickVoice(): SpeechSynthesisVoice | null {
     localStorage.removeItem(VOICE_PREF_KEY)
   }
 
-  cachedVoice = candidateVoices()[0] ?? all.find((v) => /^en/i.test(v.lang)) ?? null
+  cachedVoice = candidateVoices()[0] ?? all.find((v) => /^tr/i.test(v.lang)) ?? null
   return cachedVoice
 }
 
@@ -477,7 +482,7 @@ export function createSpeaker(): Speaker {
       const u = new SpeechSynthesisUtterance(text)
       const voice = pickVoice()
       if (voice) u.voice = voice
-      u.lang = voice?.lang ?? 'en-GB'
+      u.lang = voice?.lang ?? 'tr-TR'
       // Deliberate, and deliberately invariant — the character's pace does not
       // change with stakes, and that steadiness is most of the effect. This
       // lands around 130 wpm, below the median for film dialogue.
