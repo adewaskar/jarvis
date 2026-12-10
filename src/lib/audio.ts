@@ -9,15 +9,48 @@ let ctx: AudioContext | null = null
 let analyser: AnalyserNode | null = null
 let buf: Uint8Array | null = null
 
+const MIC_KEY = 'necmi.mic'
+
+/** The microphone chosen in settings, or '' for the system default. */
+export function micId(): string {
+  return localStorage.getItem(MIC_KEY) ?? ''
+}
+
+/** Store the choice and let go of the current microphone. */
+export function setMicId(id: string): void {
+  if (id) localStorage.setItem(MIC_KEY, id)
+  else localStorage.removeItem(MIC_KEY)
+  resetMic()
+}
+
+/** Forget the open stream so the next getMic() opens a fresh one. */
+export function resetMic(): void {
+  stream?.getTracks().forEach((t) => t.stop())
+  stream = null
+  analyser = null
+  buf = null
+  void ctx?.close().catch(() => {})
+  ctx = null
+}
+
 export async function getMic(): Promise<MediaStream> {
   if (stream) return stream
-  stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  })
+  const audio: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  }
+  const id = micId()
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: id ? { ...audio, deviceId: { exact: id } } : audio,
+    })
+  } catch (err) {
+    // The chosen microphone has been unplugged: use the default instead.
+    const name = (err as DOMException)?.name
+    if (!id || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw err
+    stream = await navigator.mediaDevices.getUserMedia({ audio })
+  }
   return stream
 }
 

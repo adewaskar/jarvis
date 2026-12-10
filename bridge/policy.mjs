@@ -139,6 +139,10 @@ export function decideTool(name, allowWrites = false) {
     // a write and would hold the whole surface back behind allowWrites.
     if (server === 'jarvis' || server === 'jarvis_ui') return true
 
+    // Necmi's own tools are narrow by construction: no shell, no file paths,
+    // and anything sent to another person is confirmed in necmi.mjs.
+    if (server === 'necmi') return true
+
     // The browser server gates itself, at construction: chromeServer() only
     // builds the acting tools — click, type, form input, close tab — when
     // allowWrites is set, so anything that reaches here at all is something
@@ -304,6 +308,12 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
   for (const field of PATH_FIELDS[name] ?? []) {
     const problem = pathProblem(input?.[field], { cwd, roots })
     if (problem) return { allow: false, reason: `Blocked: ${problem}.` }
+  }
+  // A glob is a path too: an absolute one, or one that climbs, would list
+  // folders the path check above never sees.
+  const glob = name === 'Glob' ? input?.pattern : name === 'Grep' ? input?.glob : null
+  if (typeof glob === 'string' && /\.\.|[a-z]:|(^|[{,(|!])\s*[\\/~]/i.test(glob)) {
+    return { allow: false, reason: 'Blocked: that pattern is outside the folders Necmi may use.' }
   }
   if (name === 'WebFetch') {
     // The bridge's own fetches refuse the LAN and cloud metadata; the built-in

@@ -270,6 +270,26 @@ export function cycleVoice(): string {
   return next.name
 }
 
+/** Pick a voice by name, from the settings panel. */
+export function setVoiceByName(name: string): void {
+  const hit = candidateVoices().find((v) => v.name === name)
+  if (!hit) return
+  localStorage.setItem(VOICE_PREF_KEY, hit.name)
+  cachedVoice = hit
+}
+
+const RATE_KEY = 'necmi.rate'
+const DEFAULT_RATE = 0.92
+
+export function speechRate(): number {
+  const r = Number(localStorage.getItem(RATE_KEY))
+  return r >= 0.7 && r <= 1.4 ? r : DEFAULT_RATE
+}
+
+export function setSpeechRate(r: number): void {
+  localStorage.setItem(RATE_KEY, String(r))
+}
+
 // Voices load asynchronously in Chrome; the first call usually returns nothing.
 if (typeof speechSynthesis !== 'undefined') {
   speechSynthesis.addEventListener('voiceschanged', () => {
@@ -487,7 +507,7 @@ export function createSpeaker(): Speaker {
       // Deliberate, and deliberately invariant — the character's pace does not
       // change with stakes, and that steadiness is most of the effect. This
       // lands around 130 wpm, below the median for film dialogue.
-      u.rate = 0.92
+      u.rate = speechRate()
       // Mid-baritone, and *not* pushed lower for gravitas. The voice is
       // clarity-weighted rather than chest-weighted; dropping it further reads
       // as a film-trailer voiceover, which is the wrong character entirely.

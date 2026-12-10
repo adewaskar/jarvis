@@ -21,6 +21,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
+import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, nowLine, watchReminders } from './necmi.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -491,6 +492,7 @@ const SYSTEM_PROMPT = [
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
   PROMPT_TOOLS,
+  NECMI_PROMPT,
   `\n\nFINAL RULE. Reply only in natural Turkish, and write everything you put on screen in Turkish. Your name is Necmi. Address the user as "efendim".\n`,
 ].join('')
 
@@ -1131,6 +1133,14 @@ const RESULT_FAILURES = {
   default: 'Yanıt alınamadı.',
 }
 
+/** Failures the API reports on the assistant message itself. */
+const API_FAILURES = {
+  authentication_failed: 'Claude oturumu yok. Terminalde claude yazıp giriş yapın.',
+  oauth_org_not_allowed: 'Claude oturumu yok. Terminalde claude yazıp giriş yapın.',
+  billing_error: 'Claude kotası doldu.',
+  rate_limit: 'Claude kotası doldu. Bir süre sonra yeniden deneyin.',
+}
+
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
 
@@ -1294,6 +1304,10 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn({ type: 'tool', name })
   }
 
+  const necmi = necmiSession()
+  const stopReminders = watchReminders(send)
+  let apiFailure = null
+
   const session = query({
     prompt: userMessages(),
     options: {
@@ -1323,12 +1337,13 @@ wss.on('connection', (socket) => {
           : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        necmi: necmi.server,
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: SYSTEM_PROMPT + necmiContext(),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1447,6 +1462,7 @@ wss.on('connection', (socket) => {
           }
 
           case 'assistant': {
+            if (msg.error && API_FAILURES[msg.error]) apiFailure = API_FAILURES[msg.error]
             // Fallback for builds that emit whole assistant messages rather
             // than partial events. Deduped against the stream_event path.
             for (const block of msg.content ?? msg.message?.content ?? []) {
@@ -1477,7 +1493,10 @@ wss.on('connection', (socket) => {
             // empty text is indistinguishable from a turn that simply had
             // nothing to say — the HUD stops spinning and JARVIS stands there
             // silent. Say what happened instead.
-            if (msg.subtype === 'success') {
+            if (apiFailure) {
+              sendTurn({ type: 'error', message: apiFailure })
+              apiFailure = null
+            } else if (msg.subtype === 'success') {
               sendTurn({
                 type: 'done',
                 text: msg.result ?? '',
@@ -1546,6 +1565,8 @@ wss.on('connection', (socket) => {
       return
     }
 
+    if (handleNecmiFrame(msg, send)) return
+
     if (msg.type === 'ask' && typeof msg.text === 'string') {
       /**
        * Queued behind any interrupt that is still settling.
@@ -1560,10 +1581,12 @@ wss.on('connection', (socket) => {
        * Waiting costs nothing when nothing is interrupting — the chain is an
        * already-resolved promise — and removes the cross-talk when there is.
        */
-      const text = msg.text
+      const said = msg.text
+      const text = `${said}\n\n<simdi>${nowLine()}</simdi>`
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
+        necmi.heard(said)
         if (deliver) {
           const resolve = deliver
           deliver = null
@@ -1603,6 +1626,7 @@ wss.on('connection', (socket) => {
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
     closed = true
+    stopReminders()
     deliver?.(null)
     session.close?.()
   })

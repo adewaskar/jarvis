@@ -34,7 +34,36 @@ type Frame = {
   mode?: string
   seconds?: number
   when?: string
+  state?: NecmiState
   servers?: Array<string | { name?: string }>
+}
+
+/** What the settings panel shows; kept by the bridge. */
+export type NecmiState = {
+  settings: { userName: string; location: string }
+  facts: { id: string; text: string }[]
+  contacts: { id: string; name: string; phone: string }[]
+}
+
+let onNecmi: ((s: NecmiState) => void) | null = null
+export function watchNecmi(fn: (s: NecmiState) => void): () => void {
+  onNecmi = fn
+  return () => {
+    if (onNecmi === fn) onNecmi = null
+  }
+}
+
+/** Reminders repeat until acknowledged, so the handler must expect repeats. */
+let onReminder: ((id: string, text: string) => void) | null = null
+export function watchReminders(fn: (id: string, text: string) => void): void {
+  onReminder = fn
+}
+
+/** Fire-and-forget. False when there is no bridge to hear it. */
+export function sendFrame(frame: Record<string, unknown>): boolean {
+  if (socket?.readyState !== WebSocket.OPEN) return false
+  socket.send(JSON.stringify(frame))
+  return true
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -203,6 +232,10 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'necmi' && msg.state) {
+      onNecmi?.(msg.state)
+    } else if (msg.type === 'reminder' && msg.id && msg.text) {
+      onReminder?.(msg.id, msg.text)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.

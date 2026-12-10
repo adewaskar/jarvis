@@ -29,7 +29,11 @@ import {
   usingBridge,
   type Msg,
 } from './lib/brain'
-import { startAnalyser, micLevel } from './lib/audio'
+import { startAnalyser, micLevel, resetMic } from './lib/audio'
+import { sendFrame, watchReminders } from './lib/bridge'
+import { CommandBar } from './ui/CommandBar'
+import { ErrorBar } from './ui/ErrorBar'
+import { MIC_EVENT, Settings } from './ui/Settings'
 import { probeCapabilities } from './lib/capabilities'
 import { env } from './config'
 
@@ -83,6 +87,10 @@ export default function App() {
    */
   const turn = useRef(0)
   const booting = useRef(false)
+  /** The microphone failed and the voice loop is not running. */
+  const micDown = useRef(false)
+  /** Reminders waiting for a quiet moment, by id. */
+  const reminders = useRef(new Map<string, string>())
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -240,7 +248,7 @@ export default function App() {
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot') return
 
-    store.getState().setError(null)
+    if (!micDown.current) store.getState().setError(null)
     sfx.play('wake')
 
     // "Jarvis, what's happening in AI this week" in one breath. Waiting for a
@@ -312,7 +320,66 @@ export default function App() {
     store.getState().setCaption(text)
   }
 
+  /** A typed question. Same as a spoken one, minus the microphone. */
+  const onTyped = (text: string) => {
+    const p = store.getState().phase
+    if (p === 'offline' || p === 'boot') return
+    if (p === 'thinking' || p === 'tooling' || p === 'speaking') onSpeechStart()
+    silence()
+    void respond(text)
+  }
+
+  /** Say one waiting reminder, if nobody is in the middle of anything. */
+  const announceReminder = async () => {
+    const next = reminders.current.entries().next().value
+    const s = store.getState()
+    const quiet = s.phase === 'dormant' || (s.phase === 'listening' && !s.caption)
+    if (!next || !quiet) return
+    const [id, text] = next
+    reminders.current.delete(id)
+    sendFrame({ type: 'reminder_ack', id })
+
+    clearIdle()
+    silence()
+    const mine = ++turn.current
+    s.pushTurn({ id: newId(), role: 'jarvis', text: `Hatırlatma: ${text}` })
+    s.setPhase('speaking')
+    sfx.play('wake')
+    const spk = createSpeaker()
+    speaker.current = spk
+    spk.push(`Efendim, hatırlatma: ${text}`)
+    await spk.end()
+    if (mine !== turn.current) return
+    speaker.current = null
+    listen(FOLLOW_UP_MS)
+  }
+
+  const startListening = async () => {
+    micDown.current = false
+    voice.current = await startVoice({
+      mode,
+      onWake,
+      onSpeechStart,
+      onPartial,
+      onUtterance,
+      onError: onVoiceError,
+    })
+  }
+
+  /** Reopen the microphone: a different one was picked, or one came back. */
+  const restartVoice = async () => {
+    voice.current?.stop()
+    voice.current = null
+    resetMic()
+    await startAnalyser().catch(() => {})
+    await startListening()
+    if (!micDown.current && store.getState().error?.startsWith('Mikrofon')) {
+      store.getState().setError(null)
+    }
+  }
+
   const onVoiceError = (message: string) => {
+    micDown.current = true
     store.getState().setError(message)
   }
 
@@ -461,6 +528,7 @@ export default function App() {
           .setError('Yeniden bağlandı. Önceki konuşma hatırlanmıyor.')
       }
     })
+    watchReminders((id, text) => reminders.current.set(id, text))
     const warming = warm().catch((err: Error) => s.setError(err.message))
 
     if (!usingBridge && !env.anthropicKey) {
@@ -517,14 +585,7 @@ export default function App() {
     store.getState().setVoice(currentVoiceName())
 
     // One voice loop, started once, running until the page closes.
-    voice.current = await startVoice({
-      mode,
-      onWake,
-      onSpeechStart,
-      onPartial,
-      onUtterance,
-      onError: onVoiceError,
-    })
+    await startListening()
 
     store.getState().setPhase('dormant')
   }
@@ -559,6 +620,36 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
+
+  useEffect(() => {
+    let busy = false
+    const reopen = () => {
+      const p = store.getState().phase
+      if (busy || p === 'offline' || p === 'boot') return
+      busy = true
+      void restartVoice().finally(() => {
+        busy = false
+      })
+    }
+    const say = setInterval(() => void announceReminder(), 1000)
+    // A microphone that was missing or refused: try again once there is one
+    // and it is permitted, without prompting over and over.
+    const retry = setInterval(() => {
+      if (!micDown.current) return
+      void (async () => {
+        const devices = await navigator.mediaDevices.enumerateDevices()
+        const perm = await navigator.permissions.query({ name: 'microphone' as PermissionName })
+        if (perm.state === 'granted' && devices.some((d) => d.kind === 'audioinput')) reopen()
+      })().catch(() => {})
+    }, 5000)
+    window.addEventListener(MIC_EVENT, reopen)
+    return () => {
+      clearInterval(say)
+      clearInterval(retry)
+      window.removeEventListener(MIC_EVENT, reopen)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // -- level pump + keys ----------------------------------------------------
 
@@ -703,6 +794,9 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
+      <CommandBar onSubmit={onTyped} />
+      <Settings />
+      <ErrorBar />
       <Ignition onStart={() => void powerOn()} />
     </>
   )

@@ -152,7 +152,6 @@ export function Hud() {
   const turns = useStore((s) => s.turns)
   const activeTool = useStore((s) => s.activeTool)
   const connected = useStore((s) => s.connected)
-  const error = useStore((s) => s.error)
   const level = useStore((s) => s.level)
   const voice = useStore((s) => s.voice)
   const bootNote = useStore((s) => s.bootNote)
@@ -215,7 +214,7 @@ export function Hud() {
           {connected.map((c) => (
             <div key={c} className="rail-item">
               <span className="tick" />
-              {c === 'jarvis' ? 'ekran' : c === 'jarvis_ui' ? 'arayüz' : c === 'jarvis_eyes' ? 'kamera' : c === 'jarvis_chrome' ? 'tarayıcı' : c}
+              {c === 'jarvis' ? 'ekran' : c === 'jarvis_ui' ? 'arayüz' : c === 'jarvis_eyes' ? 'kamera' : c === 'jarvis_chrome' ? 'tarayıcı' : c === 'necmi' ? 'bilgisayar' : c}
             </div>
           ))}
           <div className="rail-item">
@@ -307,8 +306,6 @@ export function Hud() {
       <Blades />
 
       {ui.chrome.suggestions && <Suggestions />}
-
-      {error && <div className="error">{error}</div>}
 
       <footer className="hud-bottom">
         <span className="hint">

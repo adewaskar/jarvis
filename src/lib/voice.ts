@@ -773,6 +773,10 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
         stopped = true
         diag.running = false
         h.onError('Mikrofon izni verilmedi, sizi duyamıyorum.')
+      } else if (ev.error === 'audio-capture') {
+        stopped = true
+        diag.running = false
+        h.onError('Mikrofon bulunamadı.')
       }
     }
     rec.onend = () => {
