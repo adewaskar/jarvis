@@ -23,5 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
+# Never a key in the repository, wherever it ends up.
+necmi-secrets.json
+
 # Copied out of node_modules by scripts/start.mjs — 34MB of build output.
 public/mediapipe/

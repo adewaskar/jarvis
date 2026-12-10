@@ -56,6 +56,8 @@ export type Turn = {
   id: string
   role: 'user' | 'jarvis'
   text: string
+  /** Set when someone other than Claude wrote it. */
+  source?: 'gemini'
   /** Tool names invoked while producing this turn, for the HUD readout. */
   tools?: string[]
 }

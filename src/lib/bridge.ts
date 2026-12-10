@@ -35,12 +35,14 @@ type Frame = {
   seconds?: number
   when?: string
   state?: NecmiState
+  source?: string
   servers?: Array<string | { name?: string }>
 }
 
 /** What the settings panel shows; kept by the bridge. */
 export type NecmiState = {
   settings: { userName: string; location: string }
+  gemini: { mode: 'claude' | 'gemini'; model: string; hasKey: boolean }
   facts: { id: string; text: string }[]
   contacts: { id: string; name: string; phone: string }[]
 }
@@ -50,6 +52,15 @@ export function watchNecmi(fn: (s: NecmiState) => void): () => void {
   onNecmi = fn
   return () => {
     if (onNecmi === fn) onNecmi = null
+  }
+}
+
+/** What came of saving or trying the Gemini key. */
+let onGeminiNote: ((text: string) => void) | null = null
+export function watchGeminiNote(fn: (text: string) => void): () => void {
+  onGeminiNote = fn
+  return () => {
+    if (onGeminiNote === fn) onGeminiNote = null
   }
 }
 
@@ -234,6 +245,8 @@ function dispatch(ws: WebSocket) {
       }
     } else if (msg.type === 'necmi' && msg.state) {
       onNecmi?.(msg.state)
+    } else if (msg.type === 'gemini' && msg.text) {
+      onGeminiNote?.(msg.text)
     } else if (msg.type === 'reminder' && msg.id && msg.text) {
       onReminder?.(msg.id, msg.text)
     } else if (msg.type === 'ui' && msg.op) {
@@ -463,6 +476,10 @@ export async function ask(
           case 'text':
             text += msg.delta ?? ''
             handlers.onText(msg.delta ?? '')
+            break
+
+          case 'source':
+            if (msg.source === 'gemini') handlers.onSource?.('gemini')
             break
 
           case 'tool':

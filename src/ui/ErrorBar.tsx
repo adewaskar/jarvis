@@ -8,9 +8,12 @@ import { isConnected, warmBridge } from '../lib/bridge'
  * Microphone recovery lives in App, which owns the voice loop.
  */
 
-type Kind = 'bridge' | 'mic' | 'auth' | 'quota' | 'other'
+type Kind = 'geminiKey' | 'geminiQuota' | 'geminiFail' | 'bridge' | 'mic' | 'auth' | 'quota' | 'other'
 
 const TITLE: Record<Kind, string> = {
+  geminiKey: 'GEMINI ANAHTARI YOK',
+  geminiQuota: 'GEMINI KOTA DOLDU',
+  geminiFail: 'GEMINI YANIT VERMEDİ',
   bridge: 'KÖPRÜ BAĞLANTISI YOK',
   mic: 'MİKROFON BULUNAMADI',
   auth: 'CLAUDE OTURUMU YOK',
@@ -21,6 +24,9 @@ const TITLE: Record<Kind, string> = {
 function kindOf(error: string): Kind {
   if (error.startsWith('Claude oturumu')) return 'auth'
   if (error.startsWith('Claude kotası')) return 'quota'
+  if (error.startsWith('Gemini anahtarı')) return 'geminiKey'
+  if (error.startsWith('Gemini kotası')) return 'geminiQuota'
+  if (error.startsWith('Gemini')) return 'geminiFail'
   if (error.startsWith('Mikrofon')) return 'mic'
   if (/sunucu|bağlantı/i.test(error) && !isConnected()) return 'bridge'
   return 'other'
@@ -58,7 +64,7 @@ export function ErrorBar() {
       }, 3000)
       return () => clearInterval(id)
     }
-    if (kind === 'other' && started) {
+    if ((kind === 'other' || kind.startsWith('gemini')) && started) {
       const id = setTimeout(clear, 10_000)
       return () => clearTimeout(id)
     }

@@ -15,6 +15,8 @@ const client = new Anthropic({
 export type Msg = Anthropic.Beta.BetaMessageParam
 
 export type AskHandlers = {
+  /** Someone other than Claude is answering this one. */
+  onSource?: (source: 'gemini') => void
   /** Fires for each chunk of the spoken answer. */
   onText: (delta: string) => void
   /** Fires when Claude starts running a remote tool. */

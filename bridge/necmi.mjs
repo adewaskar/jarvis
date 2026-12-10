@@ -28,6 +28,7 @@ const FILES = {
   reminders: 'necmi-reminders.json',
   contacts: 'necmi-contacts.json',
   settings: 'necmi-settings.json',
+  secrets: 'necmi-secrets.json',
 }
 
 export function load(kind, fallback) {
@@ -118,7 +119,7 @@ function run(file, args, { env = {}, timeoutMs = 20_000 } = {}) {
 }
 
 /** A fixed script. Values go in through `env`, never into the text. */
-const ps = (script, env = {}, timeoutMs) =>
+export const ps = (script, env = {}, timeoutMs) =>
   run(
     'powershell.exe',
     [
@@ -377,6 +378,11 @@ export function necmiState() {
   const s = load('settings', {})
   return {
     settings: { userName: s.userName ?? '', location: s.location ?? '' },
+    gemini: {
+      mode: s.model === 'gemini' ? 'gemini' : 'claude',
+      model: s.geminiModel ?? '',
+      hasKey: Boolean(process.env.GEMINI_API_KEY || load('secrets', {}).gemini),
+    },
     facts: load('memory', []).map(({ id, text }) => ({ id, text })),
     contacts: load('contacts', []).map((c) => ({ id: c.id, name: c.name, phone: maskPhone(c.phone) })),
   }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
-import { sendFrame, watchNecmi, isConnected, type NecmiState } from '../lib/bridge'
+import { sendFrame, watchGeminiNote, watchNecmi, isConnected, type NecmiState } from '../lib/bridge'
 import { micId, micLevel, setMicId, startAnalyser } from '../lib/audio'
 import {
   candidateVoices,
@@ -26,13 +26,12 @@ export const MIC_EVENT = 'necmi:mic'
 const TABS = ['GENEL', 'SES', 'HAFIZA', 'HAKKINDA'] as const
 type Tab = (typeof TABS)[number]
 
-const EMPTY: NecmiState = { settings: { userName: '', location: '' }, facts: [], contacts: [] }
 
 export function Settings() {
   const phase = useStore((s) => s.phase)
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<Tab>('GENEL')
-  const [state, setState] = useState<NecmiState>(EMPTY)
+  const [state, setState] = useState<NecmiState | null>(null)
 
   useEffect(() => watchNecmi(setState), [])
   useEffect(() => {
@@ -83,9 +82,15 @@ export function Settings() {
                 ×
               </button>
             </div>
-            {tab === 'GENEL' && <General key={JSON.stringify(state.settings)} {...state.settings} />}
+            {tab === 'GENEL' && !state && <p className="set-note">Ayarlar yükleniyor…</p>}
+            {tab === 'GENEL' && state && (
+              <>
+                <General {...state.settings} />
+                <Gemini {...state.gemini} />
+              </>
+            )}
             {tab === 'SES' && <Audio />}
-            {tab === 'HAFIZA' && <Memory state={state} />}
+            {tab === 'HAFIZA' && state && <Memory state={state} />}
             {tab === 'HAKKINDA' && <About />}
           </div>
         </div>
@@ -125,6 +130,67 @@ function General({ userName, location }: NecmiState['settings']) {
       <button type="submit">KAYDET</button>
       {saved && <p className="set-note">{saved}</p>}
     </form>
+  )
+}
+
+function Gemini({ mode, model, hasKey }: NecmiState['gemini']) {
+  const [key, setKey] = useState('')
+  const [name, setName] = useState(model)
+  const [note, setNote] = useState('')
+  useEffect(() => watchGeminiNote(setNote), [])
+  const send = (frame: Record<string, unknown>, wait = '') =>
+    setNote(sendFrame(frame) ? wait : 'Köprü bağlantısı yok.')
+  return (
+    <div className="set-body set-gemini">
+      <label>
+        MODEL
+        <select
+          value={mode}
+          onChange={(e) => send({ type: 'gemini_settings', model: e.target.value, geminiModel: name.trim() })}
+        >
+          <option value="claude">Claude</option>
+          <option value="gemini">Gemini</option>
+        </select>
+      </label>
+      <p className="set-note">
+        Gemini seçiliyken sorularınızın metni Google’a gider ve ücretsiz sürümde ürün geliştirmede kullanılabilir; hakediş ve ihale bilgilerini söylemeyin. Hatırlatma,
+        mesaj ve uygulama açma gibi işleri yine Claude yapar. Tek soru için: “Gemini’ye sor …”
+      </p>
+      <label>
+        GEMINI (Google) API ANAHTARI
+        <input
+          type="password"
+          autoComplete="off"
+          value={key}
+          placeholder={hasKey ? '•••••••• kayıtlı' : 'anahtar yok'}
+          onChange={(e) => setKey(e.target.value)}
+        />
+      </label>
+      <label>
+        GEMINI MODELİ (boş bırakırsanız varsayılan)
+        <input
+          value={name}
+          maxLength={40}
+          placeholder="gemini-3.8-flash"
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => name.trim() !== model && send({ type: 'gemini_settings', model: mode, geminiModel: name.trim() })}
+        />
+      </label>
+      <div className="set-tabs">
+        <button
+          disabled={!key.trim()}
+          onClick={() => {
+            send({ type: 'gemini_key', key: key.trim() }, 'Kaydediliyor…')
+            setKey('')
+          }}
+        >
+          ANAHTARI KAYDET
+        </button>
+        <button onClick={() => send({ type: 'gemini_test' }, 'Deneniyor…')}>DENE</button>
+        {hasKey && <button onClick={() => send({ type: 'gemini_key', key: '' })}>ANAHTARI SİL</button>}
+      </div>
+      {note && <p className="set-note">{note}</p>}
+    </div>
   )
 }
 

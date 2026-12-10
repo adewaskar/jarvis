@@ -21,7 +21,8 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
-import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, nowLine, watchReminders } from './necmi.mjs'
+import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, necmiState, nowLine, watchReminders } from './necmi.mjs'
+import { geminiMode, geminiSession, handleGeminiFrame, route } from './gemini.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -1305,6 +1306,7 @@ wss.on('connection', (socket) => {
   }
 
   const necmi = necmiSession()
+  const gemini = geminiSession()
   const stopReminders = watchReminders(send)
   let apiFailure = null
 
@@ -1566,6 +1568,7 @@ wss.on('connection', (socket) => {
     }
 
     if (handleNecmiFrame(msg, send)) return
+    if (handleGeminiFrame(msg, send, () => send({ type: 'necmi', state: necmiState() }))) return
 
     if (msg.type === 'ask' && typeof msg.text === 'string') {
       /**
@@ -1582,11 +1585,16 @@ wss.on('connection', (socket) => {
        * already-resolved promise — and removes the cross-talk when there is.
        */
       const said = msg.text
-      const text = `${said}\n\n<simdi>${nowLine()}</simdi>`
+      const way = route(said, geminiMode())
+      const text = `${way.text}\n\n<simdi>${nowLine()}</simdi>`
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
         necmi.heard(said)
+        if (way.gemini) {
+          void gemini.answer(way.text, (frame) => send({ ...frame, ask: id }))
+          return
+        }
         if (deliver) {
           const resolve = deliver
           deliver = null
@@ -1604,6 +1612,12 @@ wss.on('connection', (socket) => {
         clearTimeout(slot.timer)
         slot.resolve(msg)
       }
+    }
+
+    if (msg.type === 'interrupt' && gemini.busy()) {
+      // Claude is idle while Gemini answers; there is nothing to settle.
+      gemini.cancel()
+      return
     }
 
     if (msg.type === 'interrupt') {
@@ -1626,6 +1640,7 @@ wss.on('connection', (socket) => {
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
     closed = true
+    gemini.cancel()
     stopReminders()
     deliver?.(null)
     session.close?.()

@@ -152,6 +152,7 @@ export function Hud() {
   const turns = useStore((s) => s.turns)
   const activeTool = useStore((s) => s.activeTool)
   const connected = useStore((s) => s.connected)
+  const byGemini = useStore((s) => s.phase === 'speaking' && s.turns.at(-1)?.source === 'gemini')
   const level = useStore((s) => s.level)
   const voice = useStore((s) => s.voice)
   const bootNote = useStore((s) => s.bootNote)
@@ -195,6 +196,7 @@ export function Hud() {
         )}
 
         <div className="status">
+          {byGemini && <span className="gemini-badge">GEMINI</span>}
           <span className="dot" />
           <span className="status-text">
             {/* bootNote is the voice-model download readout. It is only ever
@@ -272,7 +274,7 @@ export function Hud() {
                 exit={{ opacity: 0 }}
                 transition={{ type: 'spring', stiffness: 320, damping: 32 }}
               >
-                <span className="log-who">{t.role === 'user' ? 'SEN' : 'NECMİ'}</span>
+                <span className="log-who">{t.role === 'user' ? 'SEN' : t.source === 'gemini' ? 'NECMİ · GEMINI' : 'NECMİ'}</span>
                 {/* Only his half decodes. What the user said was never
                     transmitted from anywhere — dressing it up as machine
                     output would be a lie about where the words came from. */}

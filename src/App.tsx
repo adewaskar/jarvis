@@ -153,9 +153,15 @@ export default function App() {
     const turnId = newId()
     let started = false
     let filled = false
+    let source: 'gemini' | undefined
 
     try {
       const { text } = await ask(said, history.current, {
+        onSource: (from) => {
+          if (stale()) return
+          source = from
+          store.getState().setActiveTool(from)
+        },
         onText: (delta) => {
           if (stale()) return
           if (!started) {
@@ -165,7 +171,7 @@ export default function App() {
             // clear the readout while a slow tool was still running.
             store.getState().setActiveTool(null)
             music.working(false)
-            store.getState().pushTurn({ id: turnId, role: 'jarvis', text: '' })
+            store.getState().pushTurn({ id: turnId, role: 'jarvis', text: '', source })
           }
           store.getState().appendToLastTurn(delta)
           spk.push(delta)
@@ -212,6 +218,11 @@ export default function App() {
       store
         .getState()
         .setError(err instanceof Error ? err.message : 'Bir sorun oluştu.')
+      // Gemini being unavailable is an answer to what was asked, so say it too.
+      if (source && err instanceof Error) {
+        spk.say(err.message)
+        await spk.end()
+      }
     } finally {
       if (!stale()) {
         speaker.current = null
