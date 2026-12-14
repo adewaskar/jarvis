@@ -37,9 +37,10 @@ export type VoiceMode =
 export type VoiceHandlers = {
   /** Read fresh on every result, so the app never has to re-subscribe. */
   mode: () => VoiceMode
-  /** Fired on his name, from a partial — waiting for endpointing feels slow.
-   *  `trailing` is whatever followed it, so "Jarvis, what's the weather" is
-   *  one breath rather than two turns. */
+  /** Fired on his name. A bare name fires from a partial — waiting for
+   *  endpointing feels slow. When words follow it, the browser recogniser
+   *  waits for the pause so `trailing` is the whole sentence, and "Jarvis,
+   *  what's the weather" is one breath rather than two turns. */
   onWake: (trailing: string) => void
   /** The user has genuinely started talking. This is the barge-in trigger. */
   onSpeechStart: () => void
@@ -425,6 +426,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    */
   const pendingAudio: Blob[] = []
   let draining = false
+  /** Set by stop(): nothing captured or transcribed after it may reach the app. */
+  let cloudStopped = false
 
   /**
    * Transcripts become turns here rather than one-per-segment.
@@ -449,8 +452,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    * now, not the one they interrupted.
    */
   const transcribe = async (blob: Blob) => {
-    const mode = h.mode()
-    if (mode === 'deaf') return
+    if (cloudStopped || h.mode() === 'deaf') return
     const t0 = performance.now()
     try {
       const res = await fetch(`${BRIDGE_HTTP_URL}/stt`, {
@@ -474,6 +476,10 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       const { text } = (await res.json()) as { text?: string }
       const said = (text ?? '').trim()
       diag.lastError = ''
+      // Muted or stopped while the words were on their way: they belong to a
+      // loop that is over, and must not start another answer.
+      const mode = h.mode()
+      if (cloudStopped || mode === 'deaf') return
 
       if (!said) {
         drop('nothing intelligible in the segment')
@@ -518,7 +524,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
     if (draining) return
     draining = true
     try {
-      while (pendingAudio.length) {
+      while (pendingAudio.length && !cloudStopped) {
         await transcribe(pendingAudio.shift()!)
       }
     } finally {
@@ -548,6 +554,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
       }
     },
     onEnd: (blob) => {
+      if (cloudStopped) return
       pendingAudio.push(blob)
       void drain()
     },
@@ -585,6 +592,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
 
   return {
     stop: () => {
+      cloudStopped = true
+      pendingAudio.length = 0
       clearInterval(guardPoll)
       assemble.cancel()
       vad?.stop()
@@ -624,14 +633,17 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   let started = false
   let barged = false
   /**
-   * Results already sent on. Chrome reports a phrase as interim first and
-   * final later — sometimes more than the 900ms quiet gap later. When the
-   * utterance went out carrying the interim text, the late final of the same
-   * words arrived as a fresh result and was sent again: he heard everything
-   * twice. Indices below this are never read a second time.
+   * Words already sent on, per result index. Chrome reports a phrase as interim
+   * first and final later — sometimes more than the 900ms quiet gap later. When
+   * the utterance went out carrying the interim text, the late final of the
+   * same words arrived as a fresh result and was sent again: he heard
+   * everything twice. But a result can also GROW after it was sent — "Jarvis"
+   * becomes "Jarvis what time is it" at the same index — so whole indices
+   * cannot be skipped: only the words already taken from each one are.
    */
-  let seenResults = 0
-  let consumed = 0
+  let lastWords: number[] = []
+  let taken: number[] = []
+  const words = (t: string) => t.trim().split(/\s+/).filter(Boolean)
   let lastWake = 0
   let lastAlive = Date.now()
   let silenceTimer: ReturnType<typeof setTimeout> | null = null
@@ -667,7 +679,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   const emit = () => {
     const text = `${settled} ${interim}`.replace(/\s+/g, ' ').trim()
     const mode = h.mode()
-    consumed = seenResults
+    taken = lastWords.slice()
     reset()
     if (!text || mode === 'deaf') return
     if (speakingNow() && !OVERRIDE.test(text)) {
@@ -716,9 +728,12 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     }
     let fresh = ''
     interim = ''
-    seenResults = e.results.length
-    for (let i = Math.max(e.resultIndex, consumed); i < e.results.length; i++) {
-      const chunk = e.results[i][0].transcript as string
+    lastWords = []
+    for (let i = 0; i < e.results.length; i++) {
+      const all = words(e.results[i][0].transcript as string)
+      lastWords[i] = all.length
+      if (i < e.resultIndex) continue
+      const chunk = ` ${all.slice(taken[i] ?? 0).join(' ')}`
       if (e.results[i].isFinal) fresh += chunk
       else interim += chunk
     }
@@ -743,12 +758,19 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     if (mode === 'wake') {
       settled += fresh
       if (WAKE.test(heard) && Date.now() - lastWake > WAKE_DEBOUNCE) {
+        const trailing = afterWake(heard)
+        // "Jarvis, what time is it" in one breath: the recogniser is still
+        // adding words, so sending now would send "what". Let the quiet gap
+        // end the sentence; emit() wakes him with all of it.
+        if (trailing) {
+          bumpSilence()
+          return
+        }
         lastWake = Date.now()
         diag.wakes++
-        const trailing = afterWake(heard)
-        // Whatever followed his name is sent now; its late final must not
-        // arrive afterwards as a second question.
-        consumed = seenResults
+        // His bare name wakes him at once. Its late final must not arrive
+        // afterwards as a second question; words added after it still count.
+        taken = lastWords.slice()
         reset()
         h.onWake(trailing)
       } else if (settled.length > 400) {
@@ -803,8 +825,8 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     const mine = new Ctor()
     rec = mine
     // A new recogniser numbers its results from zero again.
-    seenResults = 0
-    consumed = 0
+    lastWords = []
+    taken = []
     mine.continuous = true
     mine.interimResults = true
     mine.lang = env.speechLang || 'en-GB'

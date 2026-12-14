@@ -40,6 +40,15 @@ export function caps(): Capabilities {
  */
 export function loseCloudSpeech(): void {
   current = { stt: false, tts: false }
+  refused = true
+}
+
+let refused = false
+
+/** ElevenLabs has refused the key this session. Outranks VITE_USE_ELEVENLABS:
+ *  asking again for every sentence only adds a failed round trip to each. */
+export function cloudRefused(): boolean {
+  return refused
 }
 
 export function capabilitiesProbed(): boolean {

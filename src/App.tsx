@@ -114,6 +114,12 @@ export default function App() {
 
   /** Open the mic and wait. `window` is how long before he gives up. */
   const listen = (window: number) => {
+    // Muted mid-answer: the answer's follow-up window would show LISTENING and
+    // chime while nothing is listening at all.
+    if (store.getState().micMuted) {
+      goDormant()
+      return
+    }
     clearIdle()
     const s = store.getState()
     s.setCaption('')
