@@ -36,3 +36,20 @@ test('an oversized profile is cut rather than dropped', () => {
   assert.match(p, /\[profile truncated\]/)
   assert.ok(p.length < 12000)
 })
+
+test('an unusable memory folder is reported, not thrown', () => {
+  const base = mkdtempSync(join(tmpdir(), 'jarvis-brain-'))
+  // A file where the folder should be: mkdir fails the way a locked or
+  // offline Documents folder does, and the bridge must still start.
+  const blocker = join(base, 'not-a-folder')
+  writeFileSync(blocker, '')
+  const dir = join(blocker, 'Jarvis Brain')
+  const state = ensureBrain(dir)
+  assert.equal(state.writable, false)
+  assert.equal(state.readable, false)
+  assert.ok(state.error)
+  const prompt = brainPrompt(dir, { allowWrites: true, available: state.readable })
+  assert.match(prompt, /could not be opened/)
+  assert.doesNotMatch(prompt, /Save what is worth keeping/)
+  rmSync(base, { recursive: true, force: true })
+})

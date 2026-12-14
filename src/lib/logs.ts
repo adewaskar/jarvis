@@ -11,6 +11,9 @@
  */
 
 export type LogLine = {
+  /** Epoch milliseconds: what the list is ordered by, across midnight too. */
+  at: number
+  /** HH:MM:SS, for display only. */
   time: string
   level: 'log' | 'warn' | 'error'
   /** Where the line came from: the bridge (the brain) or this page (the face). */
@@ -24,16 +27,23 @@ const listeners = new Set<() => void>()
 
 const notify = () => listeners.forEach((l) => l())
 
-export function addLog(line: LogLine): void {
-  lines = [...lines.slice(-(KEEP - 1)), line]
+/** Add a line. `at` and `time` default to now; a bridge line brings its own. */
+export function addLog(line: Omit<LogLine, 'at' | 'time'> & Partial<LogLine>): void {
+  const at = line.at ?? Date.now()
+  const full: LogLine = { ...line, at, time: line.time ?? new Date(at).toTimeString().slice(0, 8) }
+  lines = [...lines.slice(-(KEEP - 1)), full]
   notify()
 }
 
 /** The bridge's backlog on connect. Replaces its earlier lines, keeps ours. */
-export function setBridgeBacklog(backlog: Omit<LogLine, 'source'>[]): void {
+export function setBridgeBacklog(
+  backlog: (Omit<LogLine, 'source' | 'at'> & { at?: number })[],
+): void {
   const face = lines.filter((l) => l.source === 'face')
-  const bridge = backlog.map((l) => ({ ...l, source: 'bridge' as const }))
-  lines = [...bridge, ...face].sort((a, b) => a.time.localeCompare(b.time)).slice(-KEEP)
+  // A bridge from before `at` existed sends lines without it: keep them in
+  // their own order, ahead of this page's.
+  const bridge: LogLine[] = backlog.map((l, i) => ({ ...l, at: l.at ?? i, source: 'bridge' }))
+  lines = [...bridge, ...face].sort((a, b) => a.at - b.at).slice(-KEEP)
   notify()
 }
 
@@ -51,7 +61,10 @@ export function subscribeLogs(fn: () => void): () => void {
   return () => listeners.delete(fn)
 }
 
-const now = () => new Date().toTimeString().slice(0, 8)
+const stamp = () => {
+  const at = Date.now()
+  return { at, time: new Date(at).toTimeString().slice(0, 8) }
+}
 
 const text = (args: unknown[]) =>
   args
@@ -83,13 +96,13 @@ export function captureFaceLogs(): void {
     const write = console[level].bind(console)
     console[level] = (...args: unknown[]) => {
       write(...args)
-      addLog({ time: now(), level, source: 'face', text: text(args) })
+      addLog({ ...stamp(), level, source: 'face', text: text(args) })
     }
   }
   window.addEventListener('error', (e) => {
-    addLog({ time: now(), level: 'error', source: 'face', text: e.message })
+    addLog({ ...stamp(), level: 'error', source: 'face', text: e.message })
   })
   window.addEventListener('unhandledrejection', (e) => {
-    addLog({ time: now(), level: 'error', source: 'face', text: text([e.reason]) })
+    addLog({ ...stamp(), level: 'error', source: 'face', text: text([e.reason]) })
   })
 }

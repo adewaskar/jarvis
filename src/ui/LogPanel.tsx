@@ -20,7 +20,7 @@ captureFaceLogs()
  * or off. Subscribed here, once, rather than threaded through App.
  */
 const faceLine = (level: 'log' | 'warn' | 'error', text: string) =>
-  addLog({ time: new Date().toTimeString().slice(0, 8), level, source: 'face', text })
+  addLog({ level, source: 'face', text })
 
 useStore.subscribe((s, prev) => {
   if (s.error && s.error !== prev.error) faceLine('error', `on screen: ${s.error}`)

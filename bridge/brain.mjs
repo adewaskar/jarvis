@@ -14,7 +14,15 @@
  * every turn paying for it.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve as resolvePath } from 'node:path'
 
@@ -37,18 +45,39 @@ export function brainDir(env = process.env) {
   return join(docs, 'Jarvis Brain')
 }
 
-/** Create the folder and a starting profile, leaving anything already there. */
+/**
+ * Create the folder and a starting profile, leaving anything already there.
+ *
+ * Never throws: memory is worth having, not worth refusing to start over. A
+ * folder that cannot be created or written (a locked or offline OneDrive, a
+ * read-only Documents) comes back as `{ readable, writable: false, error }`,
+ * and JARVIS runs without saving — or without memory at all if it cannot even
+ * be read.
+ */
 export function ensureBrain(dir) {
-  mkdirSync(dir, { recursive: true })
-  const profile = join(dir, PROFILE)
-  if (!existsSync(profile)) {
-    writeFileSync(
-      profile,
-      '# Profile\n\n' +
-        'What JARVIS knows about the user and how they like things done.\n' +
-        'Read at the start of every session. Edit freely.\n\n' +
-        '## About\n\n## Preferences\n\n## Ongoing\n',
-    )
+  try {
+    mkdirSync(dir, { recursive: true })
+    const profile = join(dir, PROFILE)
+    if (!existsSync(profile)) {
+      writeFileSync(
+        profile,
+        '# Profile\n\n' +
+          'What JARVIS knows about the user and how they like things done.\n' +
+          'Read at the start of every session. Edit freely.\n\n' +
+          '## About\n\n## Preferences\n\n## Ongoing\n',
+      )
+    }
+    accessSync(dir, constants.W_OK)
+    return { readable: true, writable: true, error: null }
+  } catch (err) {
+    let readable = false
+    try {
+      accessSync(dir, constants.R_OK)
+      readable = statSync(dir).isDirectory()
+    } catch {
+      /* not even readable */
+    }
+    return { readable, writable: false, error: err }
   }
 }
 
@@ -68,7 +97,14 @@ export function readProfile(dir) {
  * The memory section of the system prompt, built fresh for each session so a
  * note saved in one conversation is known in the next.
  */
-export function brainPrompt(dir, { allowWrites = false } = {}) {
+export function brainPrompt(dir, { allowWrites = false, available = true } = {}) {
+  if (!available) {
+    return `Your memory:
+- Your permanent memory (${dir}) could not be opened this session, so nothing
+  from earlier conversations is known and nothing can be saved. If asked to
+  remember something, say so plainly.
+`
+  }
   const profile = readProfile(dir)
   return `Your memory:
 - You have a permanent memory: a folder of Markdown notes at ${dir}. It is an

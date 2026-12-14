@@ -22,6 +22,7 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { brainDir, brainPrompt, ensureBrain } from './brain.mjs'
+import { redact } from './redact.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -92,12 +93,19 @@ const logText = (args) =>
     // Colour codes mean nothing on the page.
     .replace(ANSI_COLOUR, '')
 
+/** A string argument with any credential in it hidden; others as they are. */
+const safeArg = (a) => (typeof a === 'string' ? redact(a) : a)
+
 for (const level of ['log', 'warn', 'error']) {
   const write = console[level].bind(console)
   console[level] = (...args) => {
-    const time = new Date().toTimeString().slice(0, 8)
-    write(time, ...args)
-    const line = { time, level, text: logText(args) }
+    const at = Date.now()
+    const time = new Date(at).toTimeString().slice(0, 8)
+    // A command or result can carry a credential; neither the terminal nor
+    // the page's log may show it.
+    write(time, ...args.map(safeArg))
+    // `at` orders the page's list; `time` alone sorts 00:00:01 before 23:59:59.
+    const line = { at, time, level, text: redact(logText(args)) }
     logBacklog.push(line)
     if (logBacklog.length > LOG_KEEP) logBacklog.shift()
     for (const send of logListeners) send(line)
@@ -338,7 +346,7 @@ mkdirSync(WORKSPACE, { recursive: true })
 
 /** The permanent memory, a folder of notes. See brain.mjs. */
 const BRAIN = brainDir()
-ensureBrain(BRAIN)
+const brainState = ensureBrain(BRAIN)
 
 const TOOL_ROOTS = fileRoots({
   workspace: WORKSPACE,
@@ -1211,7 +1219,16 @@ if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   )
 })
 
-console.log(`[jarvis] memory in ${BRAIN}`)
+if (brainState.writable) {
+  console.log(`[jarvis] memory in ${BRAIN}`)
+} else {
+  console.warn(
+    `[jarvis] memory folder ${BRAIN} ${brainState.readable ? 'is read-only' : 'could not be opened'}` +
+      ` (${brainState.error?.code ?? brainState.error?.message ?? 'unknown'})` +
+      ` — running ${brainState.readable ? 'without saving new memories' : 'without memory'}.` +
+      ' Set JARVIS_BRAIN to another folder to fix it.',
+  )
+}
 if (SELF_EDIT) console.log(`[jarvis] may edit its own code in ${REPO}`)
 console.log(
   '[jarvis] accepting local dev origins' +
@@ -1497,7 +1514,10 @@ wss.on('connection', (socket) => {
       // Rebuilt per session so the memory section carries the profile as it is
       // now, including anything saved in an earlier conversation.
       systemPrompt:
-        SYSTEM_PROMPT + '\n\n' + brainPrompt(BRAIN, { allowWrites: ALLOW_WRITES }),
+        SYSTEM_PROMPT + '\n\n' + brainPrompt(BRAIN, {
+          allowWrites: ALLOW_WRITES && brainState.writable,
+          available: brainState.readable,
+        }),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1597,7 +1617,20 @@ wss.on('connection', (socket) => {
   const running = new Set()
   const armStall = () => {
     clearTimeout(stallTimer)
+    stallTimer = null
+    // A closed socket has nobody left to answer: re-arming it would replace the
+    // session for nothing, and leave a fresh SDK query running unattended.
+    if (closed) return
     stallTimer = setTimeout(onStall, running.size ? TOOL_STALL_MS : STALL_MS)
+  }
+  /**
+   * The page has its own deadline for a silent turn. A slow tool is silent but
+   * not stalled, so it is told when one starts and stops, and waits as long as
+   * this side does.
+   */
+  const toolsChanged = () => {
+    if (stallTimer) armStall()
+    sendTurn({ type: 'working', running: running.size > 0 })
   }
   const disarmStall = () => {
     clearTimeout(stallTimer)
@@ -1624,6 +1657,7 @@ wss.on('connection', (socket) => {
 
   const onStall = () => {
     stallTimer = null
+    if (closed) return
     console.warn('[jarvis] turn stalled — starting a fresh session')
     sendTurn({
       type: 'error',
@@ -1671,7 +1705,7 @@ wss.on('connection', (socket) => {
               ev.content_block?.type === 'tool_use'
             ) {
               if (ev.content_block.id) running.add(ev.content_block.id)
-              if (stallTimer) armStall()
+              toolsChanged()
               announceTool(ev.content_block.id, ev.content_block.name)
             }
             break
@@ -1705,7 +1739,11 @@ wss.on('connection', (socket) => {
                 } else {
                   console.log(`[jarvis] ✓ ${name} ${resultText(block.content).slice(0, 120)}`)
                 }
+                // Re-armed after the delete: armed before it, while this tool
+                // still counted as running, the watchdog kept the ten-minute
+                // tool allowance for a model request that may now hang.
                 running.delete(block.tool_use_id)
+                toolsChanged()
                 settleTool(block.tool_use_id, block.is_error === true)
               }
             }
@@ -1787,6 +1825,7 @@ wss.on('connection', (socket) => {
       // a working bridge, and every later question would hang for ever waiting
       // on a pump that has already stopped. Close it so it reconnects.
       closed = true
+      disarmStall()
       deliver?.(null)
       session.close?.()
       socket.close()
@@ -1872,6 +1911,7 @@ wss.on('connection', (socket) => {
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
     closed = true
+    disarmStall()
     deliver?.(null)
     session.close?.()
   })
