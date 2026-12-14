@@ -20,8 +20,10 @@ import { BACKEND, BRIDGE_HTTP_URL, env } from '../config'
 export type Capabilities = {
   /** ElevenLabs speech-to-text (Scribe) is reachable via the bridge. */
   stt: boolean
-  /** ElevenLabs text-to-speech is reachable via the bridge. */
+  /** The bridge can speak: its local Piper voice, or ElevenLabs. */
   tts: boolean
+  /** Which engine `tts` is — 'piper' (local) or 'elevenlabs'. */
+  ttsEngine?: 'piper' | 'elevenlabs' | null
 }
 
 /** Browser-only until the probe says otherwise. Safe default: the app works. */
@@ -35,12 +37,16 @@ export function caps(): Capabilities {
 }
 
 /**
- * ElevenLabs refused the key mid-session (out of credit, revoked). From here on
- * both directions use the browser's own engines.
+ * ElevenLabs refused the key mid-session (out of credit, revoked). Hearing
+ * falls back to the browser's recogniser at once. Speaking is asked again: the
+ * bridge's local Piper voice, if it has one, does not depend on ElevenLabs and
+ * keeps talking; otherwise the browser voice takes over.
  */
 export function loseCloudSpeech(): void {
-  current = { stt: false, tts: false }
   refused = true
+  const piper = current.ttsEngine === 'piper'
+  current = { stt: false, tts: piper, ttsEngine: piper ? 'piper' : null }
+  void probeCapabilities()
 }
 
 let refused = false
@@ -73,8 +79,20 @@ export async function probeCapabilities(): Promise<Capabilities> {
       signal: AbortSignal.timeout(3000),
     })
     if (res.ok) {
-      const h = (await res.json()) as { stt?: boolean; tts?: boolean }
-      current = { stt: Boolean(h.stt), tts: Boolean(h.tts) }
+      const h = (await res.json()) as {
+        stt?: boolean
+        tts?: boolean
+        ttsEngine?: 'piper' | 'elevenlabs' | null
+      }
+      const engine = h.ttsEngine ?? (h.tts ? 'elevenlabs' : null)
+      // A refusal this page has already seen outranks a bridge that has not
+      // noticed it yet.
+      const usable = Boolean(h.tts) && !(refused && engine === 'elevenlabs')
+      current = {
+        stt: Boolean(h.stt) && !refused,
+        tts: usable,
+        ttsEngine: usable ? engine : null,
+      }
     }
   } catch {
     // Bridge down or slow — stay on the browser engines rather than blocking
@@ -87,6 +105,7 @@ export async function probeCapabilities(): Promise<Capabilities> {
 /** A short human label for the HUD: what voice stack is actually in play. */
 export function engineLabel(): string {
   const c = current
+  if (c.tts && c.ttsEngine === 'piper') return c.stt ? 'Piper voice · ElevenLabs hearing' : 'Piper voice'
   if (c.stt && c.tts) return 'ElevenLabs'
   if (c.tts) return 'ElevenLabs voice'
   // env.elevenKey is only meaningful in direct mode; harmless to mention.

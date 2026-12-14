@@ -23,8 +23,9 @@ import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { brainDir, brainPrompt, ensureBrain } from './brain.mjs'
 import { redact } from './redact.mjs'
+import { piperConfig, startPiper } from './piper.mjs'
 import { homedir, tmpdir } from 'node:os'
-import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
@@ -603,6 +604,23 @@ function elevenKey() {
  * recogniser and voice instead of sending every sentence to a dead end.
  */
 let elevenRefused = false
+
+/**
+ * The local voice, when it is installed (see piper.mjs). It speaks before
+ * ElevenLabs: free, offline, and the only one of the two with a Flemish voice.
+ * JARVIS_TTS=elevenlabs keeps ElevenLabs first.
+ */
+const PIPER_CFG = piperConfig()
+const piper = PIPER_CFG.usable ? startPiper(PIPER_CFG) : null
+if (piper) {
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.once(sig, () => {
+      piper.stop()
+      process.exit(0)
+    })
+  }
+  process.once('exit', () => piper.stop())
+}
 const noteElevenStatus = (status) => {
   if ((status === 401 || status === 402) && !elevenRefused) {
     elevenRefused = true
@@ -845,8 +863,12 @@ const handleRequest = async (req, res) => {
     // without one it falls back to the browser's own recogniser and voice, so a
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey()) && !elevenRefused
+    // Piper only speaks; hearing still needs ElevenLabs or the browser.
+    const ttsEngine = piper ? 'piper' : eleven ? 'elevenlabs' : null
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
+    return res.end(
+      JSON.stringify({ ok: true, tts: Boolean(ttsEngine), stt: eleven, ttsEngine }),
+    )
   }
 
   // Serve local image files to the page. Screenshots and generated art land on
@@ -969,8 +991,8 @@ const handleRequest = async (req, res) => {
   }
 
   if (req.method === 'POST' && req.url === '/tts') {
-    const key = elevenKey()
-    if (!key) {
+    const key = elevenRefused ? null : elevenKey()
+    if (!key && !piper) {
       res.writeHead(503, cors)
       return res.end('no elevenlabs key')
     }
@@ -993,8 +1015,9 @@ const handleRequest = async (req, res) => {
     // Inside a try: this handler is async with nothing catching its rejection,
     // so a malformed body used to take the entire bridge down with it.
     let text
+    let lang
     try {
-      ;({ text } = JSON.parse(body || '{}'))
+      ;({ text, lang } = JSON.parse(body || '{}'))
     } catch {
       res.writeHead(400, cors)
       return res.end('bad json')
@@ -1002,6 +1025,29 @@ const handleRequest = async (req, res) => {
     if (!text) {
       res.writeHead(400, cors)
       return res.end('no text')
+    }
+    const want = lang === 'nl' ? 'nl' : 'en'
+    // A language without its own voice is not read in another's accent: the
+    // sentence goes to ElevenLabs, or back to the browser voice.
+    if (piper && piper.languages().includes(want)) {
+      try {
+        const wav = await piper.speak(String(text), want)
+        res.writeHead(200, { ...cors, 'content-type': 'audio/wav', 'cache-control': 'no-cache' })
+        return res.end(wav)
+      } catch (err) {
+        console.warn(`[jarvis] Piper could not speak: ${err?.message ?? err}`)
+        if (!key) {
+          res.writeHead(503, cors)
+          return res.end('local voice unavailable')
+        }
+        // ElevenLabs, if it is there, covers this sentence.
+      }
+    }
+    if (!key) {
+      // No local voice for this language and no ElevenLabs: the page's own
+      // voice speaks it.
+      res.writeHead(503, cors)
+      return res.end('no voice for this language')
     }
     try {
       const upstream = await fetch(
@@ -1230,6 +1276,16 @@ if (brainState.writable) {
   )
 }
 if (SELF_EDIT) console.log(`[jarvis] may edit its own code in ${REPO}`)
+if (piper) {
+  // Warmed now, so the first sentence does not wait for the voices to load.
+  piper.ready().then((ok) =>
+    ok
+      ? console.log(`[jarvis] local voice (Piper) ready: ${piper.languages().join(', ')}`)
+      : console.warn('[jarvis] local voice (Piper) did not start — using ElevenLabs or the browser voice'),
+  )
+} else if (!process.env.JARVIS_TTS && (existsSync(PIPER_CFG.python) || Object.keys(PIPER_CFG.voices).length)) {
+  console.log('[jarvis] local voice (Piper) incomplete: needs its Python environment and a voice — see README')
+}
 console.log(
   '[jarvis] accepting local dev origins' +
     (EXTRA_ORIGINS.size ? ` plus ${[...EXTRA_ORIGINS].join(', ')}` : '') +

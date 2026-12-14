@@ -149,7 +149,8 @@ The loop is designed so that nothing silently dies and barge-in feels natural.
   - **ElevenLabs key present** → ElevenLabs Scribe, via the bridge `/stt` endpoint.
   - **Nothing configured** → the browser's own `SpeechRecognition` (Chrome/Edge),
     guarded by a heartbeat so it recovers when Chrome throttles it.
-- **Speaking** uses the **ElevenLabs voice when a key is present**, and the
+- **Speaking** uses the [local Piper voice](#a-local-voice-piper) when it is
+  installed, the **ElevenLabs voice when a key is present**, and the
   browser's `speechSynthesis` otherwise. If a cloud call fails it falls back to
   the browser voice, and if the OS voice itself is broken it latches over to the
   cloud voice.
@@ -335,6 +336,10 @@ Everything is optional in bridge mode. Frontend settings live in `.env.local`
 | `JARVIS_DEBUG` | off | `1` logs every raw agent message to the bridge terminal, on top of the live log |
 | `JARVIS_VOICE_ID` | none | ElevenLabs voice id |
 | `ELEVENLABS_API_KEY` | none | Optional; enables the ElevenLabs voice + Scribe |
+| `JARVIS_TTS` | automatic | `elevenlabs` or `browser` to keep the local Piper voice out |
+| `JARVIS_PIPER_DIR` | `~/.jarvis/piper` | Where Piper's `venv/` and `voices/` are |
+| `JARVIS_PIPER_PYTHON` | `venv` in that folder | The Python that has `piper-tts` installed |
+| `JARVIS_PIPER_VOICE_NL` / `_EN` | `nl_BE-nathalie-medium` / `en_GB-jenny_dioco-medium` | Voice per language: a name in `voices/`, or a path to an `.onnx` |
 
 ### Frontend (`.env.local`)
 
@@ -358,6 +363,34 @@ You do not have to touch a flag. Either:
 
 Either way, `/health` starts reporting the capability, the browser picks it up on
 the next boot, and both the voice and transcription upgrade automatically.
+
+### A local voice: Piper
+
+[Piper](https://github.com/OHF-Voice/piper1-gpl) is a free neural voice that
+runs on your own machine: no account, no credit, no key, and fast enough on a
+laptop CPU. When it is installed the bridge speaks with it **before**
+ElevenLabs, choosing the voice per sentence by language — by default the
+Flemish `nl_BE-nathalie-medium` for Dutch and `en_GB-jenny_dioco-medium` for
+English. Hearing is unchanged: ElevenLabs Scribe when it works, otherwise the
+browser's recogniser.
+
+It needs Python 3.9–3.13 (onnxruntime has no wheels for newer versions yet).
+With [uv](https://docs.astral.sh/uv/), which fetches a suitable Python itself:
+
+```bash
+uv venv --python 3.12 ~/.jarvis/piper/venv
+uv pip install --python ~/.jarvis/piper/venv piper-tts
+~/.jarvis/piper/venv/bin/python -m piper.download_voices \
+  nl_BE-nathalie-medium en_GB-jenny_dioco-medium --data-dir ~/.jarvis/piper/voices
+```
+
+On Windows the Python is `venv\Scripts\python.exe`. Restart the bridge; it
+prints `local voice (Piper) ready: nl, en`. The voice server is a short script
+(`bridge/piper_server.py`) the bridge starts and stops itself, on 127.0.0.1
+only. A language with no voice installed is spoken by ElevenLabs or the
+browser, never read in another language's accent. Check each voice's licence
+on its [model card](https://huggingface.co/rhasspy/piper-voices) before you
+ship it with anything.
 
 ---
 
@@ -444,7 +477,8 @@ not forward it.
 
 `npm test` runs the bridge's tests with Node's built-in runner. They cover the
 network binding, the tool policy, the MCP server allowlist, the permanent memory
-(`test/brain.test.mjs`), the log redaction (`test/redact.test.mjs`) and the
+(`test/brain.test.mjs`), the log redaction (`test/redact.test.mjs`), the
+Piper voice selection (`test/piper.test.mjs`) and the
 WSL browser relay, which runs only under WSL. The network and allowlist tests start the
 bridge on a random loopback port, and none of the tests opens an agent session.
 

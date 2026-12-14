@@ -154,7 +154,7 @@ export default function App() {
     store.getState().setVoice(currentVoiceName())
     store
       .getState()
-      .setError('ElevenLabs refused the key — switched to the browser voice. Say that again.')
+      .setError('ElevenLabs refused the key — switched to the browser recogniser. Say that again.')
     void armVoice()
       .then((v) => {
         if (store.getState().micMuted) v.stop()
