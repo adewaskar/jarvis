@@ -270,7 +270,7 @@ const norm = (s: string) =>
  * would be the single most infuriating failure this file could have.
  */
 const OVERRIDE =
-  /\b(stop|wait|jarvis|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no)\b/i
+  /\b(stop|wait|jarvis|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no|wacht|genoeg|stil|zwijg|laat maar|hou op|nee)\b/i
 
 /**
  * Words too common to be evidence of anything.
@@ -660,6 +660,10 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     const mode = h.mode()
     reset()
     if (!text || mode === 'deaf') return
+    if (speakingNow() && !OVERRIDE.test(text)) {
+      drop('heard while he was speaking')
+      return
+    }
     if (isEcho(text, speakingNow())) {
       drop('echo of his own voice')
       return
@@ -709,6 +713,17 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     }
     const heard = `${settled}${fresh} ${interim}`.replace(/\s+/g, ' ').trim()
     if (!heard) return
+    // This engine hears the speakers with nothing cancelling them, and the
+    // word-match below misses whenever he speaks a language the recogniser is
+    // not set to — his English through a Dutch recogniser comes back as
+    // unrelated Dutch, and he answers himself. So while he is talking, and for
+    // the echo tail after, only an override word ("stop", "wacht", his name)
+    // gets through. Space still interrupts him by hand.
+    if (speakingNow() && !OVERRIDE.test(`${fresh} ${interim}`)) {
+      interim = ''
+      diag.selfGuarded++
+      return
+    }
     if (isEcho(`${fresh} ${interim}`, speakingNow())) {
       interim = ''
       return
