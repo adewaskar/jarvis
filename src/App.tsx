@@ -4,6 +4,7 @@ import { Hud } from './ui/Hud'
 import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
+import { LogPanel } from './ui/LogPanel'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
@@ -772,6 +773,7 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
+      <LogPanel />
       <Ignition onStart={() => void powerOn()} />
     </>
   )

@@ -60,10 +60,46 @@ const HOST = process.env.JARVIS_BRIDGE_HOST?.trim() || '127.0.0.1'
  * Every log line starts with the time. Without it a report like "he stops
  * answering after a long pause" cannot be matched to anything in the log.
  */
+/**
+ * The same lines also go to the interface, live, for its log panel (A): when
+ * the page shows an error, the bridge's own account of it is one key away.
+ * The last LOG_KEEP are held so a page that connects late still sees what led
+ * up to it.
+ */
+const LOG_KEEP = 200
+const ANSI_COLOUR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g')
+const logBacklog = []
+const logListeners = new Set()
+
+const logText = (args) =>
+  args
+    .map((a) =>
+      typeof a === 'string'
+        ? a
+        : a instanceof Error
+          ? a.stack ?? a.message
+          : (() => {
+              try {
+                return JSON.stringify(a)
+              } catch {
+                return String(a)
+              }
+            })(),
+    )
+    .join(' ')
+    // Colour codes mean nothing on the page.
+    .replace(ANSI_COLOUR, '')
+
 for (const level of ['log', 'warn', 'error']) {
   const write = console[level].bind(console)
-  console[level] = (...args) =>
-    write(new Date().toTimeString().slice(0, 8), ...args)
+  console[level] = (...args) => {
+    const time = new Date().toTimeString().slice(0, 8)
+    write(time, ...args)
+    const line = { time, level, text: logText(args) }
+    logBacklog.push(line)
+    if (logBacklog.length > LOG_KEEP) logBacklog.shift()
+    for (const send of logListeners) send(line)
+  }
 }
 
 /**
@@ -1192,6 +1228,16 @@ const RESULT_FAILURES = {
 
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
+
+  // The log panel: what happened so far, then every new line as it is written.
+  socket.send(JSON.stringify({ type: 'logs', lines: logBacklog }))
+  const sendLog = (line) => {
+    if (socket.readyState === socket.OPEN) {
+      socket.send(JSON.stringify({ type: 'log', line }))
+    }
+  }
+  logListeners.add(sendLog)
+  socket.on('close', () => logListeners.delete(sendLog))
 
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.

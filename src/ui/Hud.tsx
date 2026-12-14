@@ -313,7 +313,7 @@ export function Hud() {
 
       <footer className="hud-bottom">
         <span className="hint">
-          say <b>“hey jarvis”</b> · <kbd>Space</kbd> to talk · <kbd>F</kbd> {micMuted ? 'unmute' : 'mute'} · <kbd>G</kbd> hands
+          say <b>“hey jarvis”</b> · <kbd>Space</kbd> to talk · <kbd>F</kbd> {micMuted ? 'unmute' : 'mute'} · <kbd>G</kbd> hands · <kbd>A</kbd> log
           {voice && (
             <>
               {' · '}
