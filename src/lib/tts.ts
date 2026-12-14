@@ -162,46 +162,73 @@ const MAX_UNSPOKEN = 220
 // Voice selection
 // ---------------------------------------------------------------------------
 
-const VOICE_PREF_KEY = 'jarvis.voice'
+// Renamed when the default became a female voice, so a male voice picked
+// with V under the old ranking does not keep overriding it.
+const VOICE_PREF_KEY = 'jarvis.voice.v2'
 
 /**
- * Rank installed voices by how close they are to the character: a British
- * male, low and level, not a novelty voice.
- *
- * The big win on macOS is the Enhanced/Premium variant of Daniel. The stock
- * "Daniel" is a compact voice from a decade ago and sounds it; the Enhanced
- * download is free (System Settings → Accessibility → Spoken Content → System
- * Voice → Manage Voices) and once installed it appears here automatically.
+ * Rank installed English voices for the character: a female voice, clear and
+ * level, not a novelty voice. Dutch sentences get their own voice, picked by
+ * dutchVoice() below.
  */
 function score(v: SpeechSynthesisVoice): number {
   const n = v.name.toLowerCase()
   let s = 0
 
-  // The macOS British male, and the closest thing to the character available
-  // without leaving the machine.
-  if (n.startsWith('daniel')) s += 100
-  else if (n.includes('google uk english male')) s += 85
-  else if (/\b(oliver|arthur|jamie|malcolm)\b/.test(n)) s += 80
-  // Newer macOS en-GB male voices — casual, but serviceable.
-  else if (/\b(reed|rocko|eddy)\b/.test(n)) s += 40
+  if (n.includes('google uk english female')) s += 100
+  else if (/\b(serena|kate|fiona|moira|tessa|libby|sonia|hazel|susan)\b/.test(n)) s += 85
+  else if (/\b(zira|samantha|karen|allison|ava|aria|jenny)\b/.test(n)) s += 70
+  else if (n.includes('google us english')) s += 60
 
   // Higher-quality variants of whatever matched above.
-  if (n.includes('premium')) s += 30
+  if (n.includes('premium') || n.includes('natural')) s += 30
   else if (n.includes('enhanced')) s += 20
 
   if (/en[-_]gb/i.test(v.lang)) s += 25
   else if (/^en/i.test(v.lang)) s += 5
 
-  // Voices that clearly aren't a butler.
+  // Voices that clearly aren't an assistant.
   if (/grandma|grandpa|bubbles|jester|bells|boing|whisper|zarvox|superstar|trinoids|wobble|bahh|organ|cellos|bad news|good news/.test(n)) {
     s -= 200
   }
-  // Female-presenting names across the English sets.
-  if (/\b(flo|sandy|shelley|kate|serena|fiona|moira|karen|tessa|samantha|zoe|allison|ava|susan)\b/.test(n)) {
+  // Male-presenting names across the English sets.
+  if (/\b(daniel|oliver|arthur|jamie|malcolm|reed|rocko|eddy|david|mark|george|ryan|guy|male)\b/.test(n)) {
     s -= 60
   }
 
   return s
+}
+
+/**
+ * The voice for Dutch sentences: Belgian Dutch first, then a female Dutch
+ * voice (Chrome ships "Google Nederlands"), then any Dutch voice at all.
+ */
+let cachedDutch: SpeechSynthesisVoice | null | undefined
+function dutchVoice(): SpeechSynthesisVoice | null {
+  if (cachedDutch !== undefined) return cachedDutch
+  const nl = speechSynthesis.getVoices().filter((v) => /^nl/i.test(v.lang))
+  if (!nl.length) return null
+  const male = /\b(frank|maarten|arnaud|male)\b/i
+  cachedDutch =
+    nl.find((v) => /nl[-_]be/i.test(v.lang) && !male.test(v.name)) ??
+    nl.find((v) => /google/i.test(v.name)) ??
+    nl.find((v) => !male.test(v.name)) ??
+    nl[0]
+  return cachedDutch
+}
+
+const NL_WORDS = new Set('de het een en ik je jij u niet wat hoe van op met dat dit zijn is er te voor maar ook nog wel naar bij uw meneer mevrouw heb hebt heeft kan kunt wordt zal graag goed dag'.split(' '))
+const EN_WORDS = new Set('the a an and i you not what how of on with that this are is there to for but also still well at by your sir have has can will would good day it'.split(' '))
+
+/** Whether a sentence reads as Dutch, by counting common short words. */
+export function looksDutch(text: string): boolean {
+  let nl = 0
+  let en = 0
+  for (const w of text.toLowerCase().match(/[a-zà-ÿ']+/g) ?? []) {
+    if (NL_WORDS.has(w)) nl++
+    if (EN_WORDS.has(w)) en++
+  }
+  return nl > en
 }
 
 /** Only voices that scored on a name match, not merely on being English —
@@ -268,6 +295,7 @@ export function cycleVoice(): string {
 if (typeof speechSynthesis !== 'undefined') {
   speechSynthesis.addEventListener('voiceschanged', () => {
     cachedVoice = undefined
+    cachedDutch = undefined
     pickVoice()
   })
   pickVoice()
@@ -475,17 +503,16 @@ export function createSpeaker(): Speaker {
       speechSynthesis.resume()
 
       const u = new SpeechSynthesisUtterance(text)
-      const voice = pickVoice()
+      const voice = (looksDutch(text) && dutchVoice()) || pickVoice()
       if (voice) u.voice = voice
       u.lang = voice?.lang ?? 'en-GB'
       // Deliberate, and deliberately invariant — the character's pace does not
       // change with stakes, and that steadiness is most of the effect. This
       // lands around 130 wpm, below the median for film dialogue.
       u.rate = 0.92
-      // Mid-baritone, and *not* pushed lower for gravitas. The voice is
-      // clarity-weighted rather than chest-weighted; dropping it further reads
-      // as a film-trailer voiceover, which is the wrong character entirely.
-      u.pitch = 0.95
+      // The voice's own pitch. Pushing it lower for gravitas reads as a
+      // film-trailer voiceover, which is the wrong character entirely.
+      u.pitch = 1
 
       // speechSynthesis exposes no amplitude, so drive the reactor from a
       // synthetic envelope. It only has to look like speech, not match it.

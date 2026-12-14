@@ -34,6 +34,14 @@ export function caps(): Capabilities {
   return current
 }
 
+/**
+ * ElevenLabs refused the key mid-session (out of credit, revoked). From here on
+ * both directions use the browser's own engines.
+ */
+export function loseCloudSpeech(): void {
+  current = { stt: false, tts: false }
+}
+
 export function capabilitiesProbed(): boolean {
   return probed
 }

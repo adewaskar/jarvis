@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0b2a3d"/>
+      <stop offset="100%" stop-color="#030b12"/>
+    </radialGradient>
+    <radialGradient id="core" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#bff4ff"/>
+      <stop offset="100%" stop-color="#1ec8ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="4" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <circle cx="128" cy="128" r="124" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="116" fill="none" stroke="#1ec8ff" stroke-width="5" filter="url(#glow)"/>
+  <g filter="url(#glow)" fill="none" stroke="#5fdcff">
+    <circle cx="128" cy="128" r="90" stroke-width="16" stroke-dasharray="26 9.3" transform="rotate(-90 128 128)" opacity="0.9"/>
+    <circle cx="128" cy="128" r="64" stroke-width="3" opacity="0.8"/>
+  </g>
+  <circle cx="128" cy="128" r="54" fill="url(#core)"/>
+  <circle cx="128" cy="128" r="22" fill="#ffffff" filter="url(#glow)"/>
+</svg>

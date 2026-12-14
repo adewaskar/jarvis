@@ -21,6 +21,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
+import { brainDir, brainPrompt, ensureBrain } from './brain.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -33,7 +34,9 @@ import {
   decideTool as decidePolicy,
   fetchTargetProblem,
   fileRoots,
+  pathProblem,
 } from './policy.mjs'
+import { fileURLToPath } from 'node:url'
 
 const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
 
@@ -54,6 +57,52 @@ const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
 // Blank counts as unset: listen(PORT, '') binds every interface, which is the
 // one outcome this default exists to prevent.
 const HOST = process.env.JARVIS_BRIDGE_HOST?.trim() || '127.0.0.1'
+
+/**
+ * Every log line starts with the time. Without it a report like "he stops
+ * answering after a long pause" cannot be matched to anything in the log.
+ */
+/**
+ * The same lines also go to the interface, live, for its log panel (A): when
+ * the page shows an error, the bridge's own account of it is one key away.
+ * The last LOG_KEEP are held so a page that connects late still sees what led
+ * up to it.
+ */
+const LOG_KEEP = 200
+const ANSI_COLOUR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g')
+const logBacklog = []
+const logListeners = new Set()
+
+const logText = (args) =>
+  args
+    .map((a) =>
+      typeof a === 'string'
+        ? a
+        : a instanceof Error
+          ? a.stack ?? a.message
+          : (() => {
+              try {
+                return JSON.stringify(a)
+              } catch {
+                return String(a)
+              }
+            })(),
+    )
+    .join(' ')
+    // Colour codes mean nothing on the page.
+    .replace(ANSI_COLOUR, '')
+
+for (const level of ['log', 'warn', 'error']) {
+  const write = console[level].bind(console)
+  console[level] = (...args) => {
+    const time = new Date().toTimeString().slice(0, 8)
+    write(time, ...args)
+    const line = { time, level, text: logText(args) }
+    logBacklog.push(line)
+    if (logBacklog.length > LOG_KEEP) logBacklog.shift()
+    for (const send of logListeners) send(line)
+  }
+}
 
 /**
  * A crash here takes the whole assistant down mid-sentence, and most of what
@@ -177,7 +226,7 @@ const DISABLED = new Set(
  * The orchestrator model. Override with JARVIS_MODEL to trade quality for pace
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
-const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5'
+const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5-5'
 
 /**
  * How hard the model thinks before answering.
@@ -287,12 +336,19 @@ const WORKSPACE = resolvePath(
 )
 mkdirSync(WORKSPACE, { recursive: true })
 
+/** The permanent memory, a folder of notes. See brain.mjs. */
+const BRAIN = brainDir()
+ensureBrain(BRAIN)
+
 const TOOL_ROOTS = fileRoots({
   workspace: WORKSPACE,
-  extra: (process.env.JARVIS_FILE_ROOTS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
+  extra: [
+    BRAIN,
+    ...(process.env.JARVIS_FILE_ROOTS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ],
 })
 
 /**
@@ -374,6 +430,10 @@ WIT. Dry, and delivered in exactly the same register as a status report. The
 mechanism is over-cooperation: you comply too precisely with a request that
 deserved pushback. Never signal the joke, never acknowledge it landed, never
 call one back.
+
+LANGUAGE. Answer in the language the user spoke to you. In Dutch, speak
+Flemish (Belgian) Dutch: "u" for the user, "meneer" where English has "sir",
+and Belgian rather than Netherlands word choices.
 
 BRITISH SERVICE REGISTER, not corporate assistant. "Shall I" over "Should I".
 "Very good, sir" meaning understood. "I'm afraid" as the bad-news softener.
@@ -481,12 +541,32 @@ const PROMPT_TOOLS = `Using tools:
 - If a tool fails or isn't connected, one plain sentence saying so.
 - If you don't know, say you don't know.`
 
+/**
+ * JARVIS's own source, when JARVIS_FILE_ROOTS lets him at it. Told to him
+ * only then: knowing where his code lives is no use if he may not touch it.
+ */
+const REPO = resolvePath(fileURLToPath(new URL('..', import.meta.url)))
+const SELF_EDIT =
+  ALLOW_WRITES && pathProblem(join(REPO, 'package.json'), { cwd: REPO, roots: TOOL_ROOTS }) === null
+const PROMPT_SELF = SELF_EDIT
+  ? `Your own code:
+- Your source code is at ${REPO}, and you may change it when the user asks:
+  the interface in src/, the bridge (your brain, this process) in bridge/.
+- Read before you change anything, keep changes small, and say in one plain
+  sentence what you changed. Never touch .env files or anything holding keys.
+- Interface changes appear on their own. Bridge changes only take effect after
+  a restart: say so, and do not restart yourself unless asked.
+
+`
+  : ''
+
 const SYSTEM_PROMPT = [
   PROMPT_CORE,
   PROMPT_BLADES,
   DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
+  PROMPT_SELF,
   PROMPT_TOOLS,
 ].join('')
 
@@ -506,6 +586,22 @@ function elevenKey() {
     return cfg.mcpServers?.elevenlabs?.env?.ELEVENLABS_API_KEY ?? null
   } catch {
     return null
+  }
+}
+
+/**
+ * Set once ElevenLabs refuses the key — out of credit, revoked, wrong scope.
+ * /health then reports no cloud speech, so the page uses the browser's own
+ * recogniser and voice instead of sending every sentence to a dead end.
+ */
+let elevenRefused = false
+const noteElevenStatus = (status) => {
+  if ((status === 401 || status === 402) && !elevenRefused) {
+    elevenRefused = true
+    console.warn(
+      `[jarvis] ElevenLabs refused the key (${status}) — out of credit or invalid.` +
+        ' Falling back to the browser voice and recogniser.',
+    )
   }
 }
 
@@ -740,7 +836,7 @@ const handleRequest = async (req, res) => {
     // with a key the app transcribes with Scribe and speaks with ElevenLabs;
     // without one it falls back to the browser's own recogniser and voice, so a
     // student with nothing configured still has a working assistant.
-    const eleven = Boolean(elevenKey())
+    const eleven = Boolean(elevenKey()) && !elevenRefused
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
     return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
   }
@@ -923,6 +1019,7 @@ const handleRequest = async (req, res) => {
         },
       )
       if (!upstream.ok) {
+        noteElevenStatus(upstream.status)
         res.writeHead(upstream.status, cors)
         return res.end(await upstream.text())
       }
@@ -1007,10 +1104,16 @@ const handleRequest = async (req, res) => {
         body: form,
       })
       if (!upstream.ok) {
+        console.warn(`[jarvis] speech-to-text failed: ${upstream.status}`)
+        noteElevenStatus(upstream.status)
         res.writeHead(upstream.status, cors)
         return res.end(await upstream.text())
       }
       const data = await upstream.json()
+      // What was heard is private, so only in debug mode.
+      if (process.env.JARVIS_DEBUG === '1') {
+        console.log(`[jarvis] heard: ${JSON.stringify((data.text ?? '').trim())}`)
+      }
       res.writeHead(200, { ...cors, 'content-type': 'application/json' })
       return res.end(JSON.stringify({ text: (data.text ?? '').trim() }))
     } catch (err) {
@@ -1108,11 +1211,31 @@ if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   )
 })
 
+console.log(`[jarvis] memory in ${BRAIN}`)
+if (SELF_EDIT) console.log(`[jarvis] may edit its own code in ${REPO}`)
 console.log(
   '[jarvis] accepting local dev origins' +
     (EXTRA_ORIGINS.size ? ` plus ${[...EXTRA_ORIGINS].join(', ')}` : '') +
     (ALLOW_NO_ORIGIN ? ' and clients that send no origin' : ''),
 )
+
+/**
+ * How long a turn may show no sign of life before it is abandoned and the
+ * session replaced. Under the client's own two-minute limit, so the bridge
+ * recovers before the page gives up. A tool that is running gets much longer.
+ */
+const STALL_MS = 100_000
+
+/** Most model calls one question may take. JARVIS_MAX_TURNS overrides. */
+const MAX_TURNS = Number(process.env.JARVIS_MAX_TURNS) || 80
+const TOOL_STALL_MS = 10 * 60_000
+
+/**
+ * Minutes of quiet after which the next question starts a fresh session.
+ * JARVIS_IDLE_RESET_MIN=0 keeps the conversation however long the pause.
+ */
+const IDLE_RESET_MS =
+  Number(process.env.JARVIS_IDLE_RESET_MIN ?? 15) * 60_000
 
 /**
  * What to tell the browser when a turn ends badly. Plain sentences, because
@@ -1129,6 +1252,16 @@ const RESULT_FAILURES = {
 wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
 
+  // The log panel: what happened so far, then every new line as it is written.
+  socket.send(JSON.stringify({ type: 'logs', lines: logBacklog }))
+  const sendLog = (line) => {
+    if (socket.readyState === socket.OPEN) {
+      socket.send(JSON.stringify({ type: 'log', line }))
+    }
+  }
+  logListeners.add(sendLog)
+  socket.on('close', () => logListeners.delete(sendLog))
+
   // Answer the HUD straight away rather than making it wait for the agent's
   // first turn. Refined later by the real init message.
   socket.send(
@@ -1140,14 +1273,20 @@ wss.on('connection', (socket) => {
   let closed = false
   const inbox = []
 
-  async function* userMessages() {
-    while (!closed) {
+  /**
+   * Which session is current. A session that stalls is replaced, and the old
+   * one's input generator and output must not keep running alongside the new.
+   */
+  let generation = 0
+
+  async function* userMessages(gen) {
+    while (!closed && gen === generation) {
       const text =
         inbox.shift() ??
         (await new Promise((resolve) => {
           deliver = resolve
         }))
-      if (closed || text == null) return
+      if (closed || text == null || gen !== generation) return
       yield {
         type: 'user',
         message: { role: 'user', content: text },
@@ -1289,8 +1428,11 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn({ type: 'tool', name })
   }
 
-  const session = query({
-    prompt: userMessages(),
+  let session = null
+  const startSession = () => {
+  const gen = ++generation
+  session = query({
+    prompt: userMessages(gen),
     options: {
       // Everything Claude Code has configured, plus the HUD as an in-process
       // server. The HUD's handler closes over this socket, so a `display` call
@@ -1323,7 +1465,10 @@ wss.on('connection', (socket) => {
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
+      // Rebuilt per session so the memory section carries the profile as it is
+      // now, including anything saved in an earlier conversation.
+      systemPrompt:
+        SYSTEM_PROMPT + '\n\n' + brainPrompt(BRAIN, { allowWrites: ALLOW_WRITES }),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1357,7 +1502,10 @@ wss.on('connection', (socket) => {
       // without this line nothing in the project has a say at all.
       model: MODEL,
       effort: EFFORT,
-      maxTurns: 24,
+      // One step is one model call; a browser task spends one per click, read
+      // and screenshot, and 24 cut real tasks off half way. The stall watchdog,
+      // not this, is what catches a turn that has stopped making progress.
+      maxTurns: MAX_TURNS,
       // Nothing resumes a JARVIS session — every socket starts a new one — so
       // the transcript the SDK writes by default is only ever a record: every
       // question, every tool result (a page JARVIS read, a mail it opened, a
@@ -1401,11 +1549,66 @@ wss.on('connection', (socket) => {
       },
     },
   })
+  void pump(session, gen)
+  }
 
-  // Pump the session's output stream to the browser for as long as it lives.
-  ;(async () => {
+  /**
+   * The stall watchdog.
+   *
+   * A turn whose model request hangs never produces a result, and every
+   * question asked after it queues behind it for ever: the bridge is up, the
+   * client hears you, and nothing ever answers. Observed after the page sat
+   * idle for twenty minutes. So a turn that shows no sign of life for
+   * STALL_MS is abandoned and the session replaced. Running tools get far
+   * longer, since a slow command is not a stalled model.
+   */
+  let stallTimer = null
+  const running = new Set()
+  const armStall = () => {
+    clearTimeout(stallTimer)
+    stallTimer = setTimeout(onStall, running.size ? TOOL_STALL_MS : STALL_MS)
+  }
+  const disarmStall = () => {
+    clearTimeout(stallTimer)
+    stallTimer = null
+  }
+  let lastTurnEnd = Date.now()
+
+  /** Drop the current session and start a fresh one. Its context is lost. */
+  const resetSession = () => {
+    disarmStall()
+    finishTurn?.()
+    finishTurn = null
+    cancelledAsk = null
+    seenTools.clear()
+    heldTools.clear()
+    running.clear()
+    const old = session
+    startSession()
+    const d = deliver
+    deliver = null
+    d?.(null)
+    old?.close?.()
+  }
+
+  const onStall = () => {
+    stallTimer = null
+    console.warn('[jarvis] turn stalled — starting a fresh session')
+    sendTurn({
+      type: 'error',
+      message: 'That request stalled and was dropped. Please ask again.',
+    })
+    resetSession()
+  }
+
+  // Pump a session's output stream to the browser for as long as it lives.
+  async function pump(current, gen) {
     try {
-      for await (const msg of session) {
+      for await (const msg of current) {
+        // A replaced session may still emit on its way down. Nobody is
+        // listening for it any more.
+        if (gen !== generation) return
+        if (stallTimer) armStall()
         if (process.env.JARVIS_DEBUG === '1') {
           console.log(
             '[msg]',
@@ -1436,6 +1639,8 @@ wss.on('connection', (socket) => {
               ev?.type === 'content_block_start' &&
               ev.content_block?.type === 'tool_use'
             ) {
+              if (ev.content_block.id) running.add(ev.content_block.id)
+              if (stallTimer) armStall()
               announceTool(ev.content_block.id, ev.content_block.name)
             }
             break
@@ -1460,6 +1665,7 @@ wss.on('connection', (socket) => {
             if (!Array.isArray(blocks)) break
             for (const block of blocks) {
               if (block?.type === 'tool_result') {
+                running.delete(block.tool_use_id)
                 settleTool(block.tool_use_id, block.is_error === true)
               }
             }
@@ -1496,6 +1702,9 @@ wss.on('connection', (socket) => {
               })
             }
             cancelledAsk = null
+            disarmStall()
+            running.clear()
+            lastTurnEnd = Date.now()
             // Whatever was waiting on this turn to finish can go now. This is
             // the only place a turn is genuinely over.
             finishTurn?.()
@@ -1520,6 +1729,8 @@ wss.on('connection', (socket) => {
         }
       }
     } catch (err) {
+      // Closing a replaced session can end its stream with an error.
+      if (gen !== generation) return
       console.error('[jarvis] session error:', err)
       send({ type: 'error', message: String(err?.message ?? err) })
       // The stream is finished either way — nothing will ever be read from it
@@ -1531,7 +1742,9 @@ wss.on('connection', (socket) => {
       session.close?.()
       socket.close()
     }
-  })()
+  }
+
+  startSession()
 
   socket.on('message', (raw) => {
     let msg
@@ -1542,6 +1755,7 @@ wss.on('connection', (socket) => {
     }
 
     if (msg.type === 'ask' && typeof msg.text === 'string') {
+      if (process.env.JARVIS_DEBUG === '1') console.log('[jarvis] question received')
       /**
        * Queued behind any interrupt that is still settling.
        *
@@ -1558,7 +1772,18 @@ wss.on('connection', (socket) => {
       const text = msg.text
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
+        // After a long quiet spell, start clean rather than trust a session
+        // that has been sitting idle. The earlier conversation is dropped.
+        if (
+          IDLE_RESET_MS > 0 &&
+          !stallTimer &&
+          Date.now() - lastTurnEnd > IDLE_RESET_MS
+        ) {
+          console.log('[jarvis] idle for a while — starting a fresh session')
+          resetSession()
+        }
         answering = id
+        armStall()
         if (deliver) {
           const resolve = deliver
           deliver = null

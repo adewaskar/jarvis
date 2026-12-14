@@ -1,4 +1,4 @@
-import { BRIDGE_HTTP_URL } from '../config'
+import { BRIDGE_HTTP_URL, env } from '../config'
 import { getMic } from './audio'
 import { speakingNow, speakingSince } from './tts'
 import { startVad, type Vad } from './vad'
@@ -49,6 +49,9 @@ export type VoiceHandlers = {
   onUtterance: (text: string) => void
   /** The recogniser is unusable. Distinct from the user saying nothing. */
   onError: (message: string) => void
+  /** The cloud transcriber refused the key. The app should restart the loop,
+   *  which then comes up on the browser's own recogniser. */
+  onEngineLost?: () => void
 }
 
 export type Voice = {
@@ -267,7 +270,7 @@ const norm = (s: string) =>
  * would be the single most infuriating failure this file could have.
  */
 const OVERRIDE =
-  /\b(stop|wait|jarvis|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no)\b/i
+  /\b(stop|wait|jarvis|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no|wacht|genoeg|stil|zwijg|laat maar|hou op|nee)\b/i
 
 /**
  * Words too common to be evidence of anything.
@@ -456,6 +459,12 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
         body: blob,
       })
       diag.idleMs = Math.round(performance.now() - t0)
+      if (res.status === 401 || res.status === 402) {
+        diag.lastError = `stt ${res.status}`
+        pendingAudio.length = 0
+        h.onEngineLost?.()
+        return
+      }
       if (!res.ok) {
         diag.restarts++
         diag.lastError = `stt ${res.status}`
@@ -651,6 +660,10 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     const mode = h.mode()
     reset()
     if (!text || mode === 'deaf') return
+    if (speakingNow() && !OVERRIDE.test(text)) {
+      drop('heard while he was speaking')
+      return
+    }
     if (isEcho(text, speakingNow())) {
       drop('echo of his own voice')
       return
@@ -700,6 +713,17 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     }
     const heard = `${settled}${fresh} ${interim}`.replace(/\s+/g, ' ').trim()
     if (!heard) return
+    // This engine hears the speakers with nothing cancelling them, and the
+    // word-match below misses whenever he speaks a language the recogniser is
+    // not set to — his English through a Dutch recogniser comes back as
+    // unrelated Dutch, and he answers himself. So while he is talking, and for
+    // the echo tail after, only an override word ("stop", "wacht", his name)
+    // gets through. Space still interrupts him by hand.
+    if (speakingNow() && !OVERRIDE.test(`${fresh} ${interim}`)) {
+      interim = ''
+      diag.selfGuarded++
+      return
+    }
     if (isEcho(`${fresh} ${interim}`, speakingNow())) {
       interim = ''
       return
@@ -760,7 +784,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     rec = new Ctor()
     rec.continuous = true
     rec.interimResults = true
-    rec.lang = 'en-GB'
+    rec.lang = env.speechLang || 'en-GB'
     rec.onstart = () => {
       running = true
       diag.running = true

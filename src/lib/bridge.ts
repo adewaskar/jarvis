@@ -1,4 +1,5 @@
 import type { AskHandlers } from './anthropic'
+import { addLog, setBridgeBacklog } from './logs'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 
@@ -35,6 +36,8 @@ type Frame = {
   seconds?: number
   when?: string
   servers?: Array<string | { name?: string }>
+  line?: { time: string; level: 'log' | 'warn' | 'error'; text: string }
+  lines?: Array<{ time: string; level: 'log' | 'warn' | 'error'; text: string }>
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -203,6 +206,10 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'log' && msg.line) {
+      addLog({ ...msg.line, source: 'bridge' })
+    } else if (msg.type === 'logs' && Array.isArray(msg.lines)) {
+      setBridgeBacklog(msg.lines)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.
@@ -403,8 +410,10 @@ export async function ask(
     }
 
     const onMessage = (e: MessageEvent) => {
-      // Any frame at all is proof of life, including ones this turn ignores.
-      arm()
+      // Any frame at all is proof of life, including ones this turn ignores —
+      // except log lines, which the bridge writes whether or not this turn is
+      // getting anywhere.
+      if (!String(e.data).startsWith('{"type":"log')) arm()
 
       let msg: Frame
       try {
