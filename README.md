@@ -271,6 +271,12 @@ Then:
   can reach only your chat and sends at most `JARVIS_TELEGRAM_MAX_PER_DAY` (20)
   a day. Outside urgent messages it arrives silently in the quiet hours
   (`JARVIS_TELEGRAM_QUIET`, default `22-8`).
+- **Reminders at a time** — *"remind me at nine to call the garage"*, *"every
+  weekday at eight"*, *"in twenty minutes"*. They arrive as Telegram messages,
+  ring even in the quiet hours, and are kept in `~/.jarvis/reminders.json`, so a
+  restart loses none; one that fell due while the bridge was off arrives when
+  it starts, marked late. Ask him to list or cancel them. Every question now
+  carries the local date and time, which is how he knows what "tomorrow" is.
 - **Now and then, unprompted**, if you set `JARVIS_TELEGRAM_CHECKIN_HOURS`:
   roughly that often, outside the quiet hours, he is offered the chance to
   message you and stays silent when he has nothing worth saying. Each check-in
@@ -372,6 +378,7 @@ Everything is optional in bridge mode. Frontend settings live in `.env.local`
 | `JARVIS_TELEGRAM_MAX_PER_DAY` | `20` | Most messages he may send you unprompted in a day |
 | `JARVIS_TELEGRAM_QUIET` | `22-8` | Hours (from-to) when non-urgent messages arrive silently and check-ins wait |
 | `JARVIS_TELEGRAM_CHECKIN_HOURS` | off | Roughly how often he may message you of his own accord |
+| `JARVIS_REMINDERS` | `~/.jarvis/reminders.json` | Where reminders are kept |
 | `JARVIS_ELEVENLABS` | on | `0` ignores the key for voice and hearing and leaves out the `elevenlabs` tool server, e.g. when the credit has run out |
 | `JARVIS_TTS` | automatic | `elevenlabs` or `browser` to keep the local Piper voice out |
 | `JARVIS_PIPER_DIR` | `~/.jarvis/piper` | Where Piper's `venv/` and `voices/` are |
@@ -516,7 +523,7 @@ not forward it.
 network binding, the tool policy, the MCP server allowlist, the permanent memory
 (`test/brain.test.mjs`), the log redaction (`test/redact.test.mjs`), the
 Piper voice selection (`test/piper.test.mjs`), Telegram against a fake Bot API
-(`test/telegram.test.mjs`) and the
+(`test/telegram.test.mjs`), reminders (`test/reminders.test.mjs`) and the
 WSL browser relay, which runs only under WSL. The network and allowlist tests start the
 bridge on a random loopback port, and none of the tests opens an agent session.
 
