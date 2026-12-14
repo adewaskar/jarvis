@@ -1,4 +1,4 @@
-import { BRIDGE_HTTP_URL } from '../config'
+import { BRIDGE_HTTP_URL, env } from '../config'
 import { getMic } from './audio'
 import { speakingNow, speakingSince } from './tts'
 import { startVad, type Vad } from './vad'
@@ -49,6 +49,9 @@ export type VoiceHandlers = {
   onUtterance: (text: string) => void
   /** The recogniser is unusable. Distinct from the user saying nothing. */
   onError: (message: string) => void
+  /** The cloud transcriber refused the key. The app should restart the loop,
+   *  which then comes up on the browser's own recogniser. */
+  onEngineLost?: () => void
 }
 
 export type Voice = {
@@ -456,6 +459,12 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
         body: blob,
       })
       diag.idleMs = Math.round(performance.now() - t0)
+      if (res.status === 401 || res.status === 402) {
+        diag.lastError = `stt ${res.status}`
+        pendingAudio.length = 0
+        h.onEngineLost?.()
+        return
+      }
       if (!res.ok) {
         diag.restarts++
         diag.lastError = `stt ${res.status}`
@@ -760,7 +769,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     rec = new Ctor()
     rec.continuous = true
     rec.interimResults = true
-    rec.lang = 'en-GB'
+    rec.lang = env.speechLang || 'en-GB'
     rec.onstart = () => {
       running = true
       diag.running = true

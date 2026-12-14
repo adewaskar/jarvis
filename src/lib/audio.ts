@@ -33,6 +33,17 @@ export async function startAnalyser(): Promise<void> {
   buf = new Uint8Array(analyser.frequencyBinCount)
 }
 
+/**
+ * Mute or unmute the shared microphone stream. A disabled track delivers
+ * silence to everything reading it — the analyser, the VAD, the wake word —
+ * without giving up the permission, so unmuting needs no new prompt.
+ */
+export function setMicEnabled(on: boolean): void {
+  stream?.getAudioTracks().forEach((t) => {
+    t.enabled = on
+  })
+}
+
 /** 0..1 loudness. Returns 0 before the analyser is up. */
 export function micLevel(): number {
   if (!analyser || !buf) return 0

@@ -29,8 +29,8 @@ import {
   usingBridge,
   type Msg,
 } from './lib/brain'
-import { startAnalyser, micLevel } from './lib/audio'
-import { probeCapabilities } from './lib/capabilities'
+import { startAnalyser, micLevel, setMicEnabled } from './lib/audio'
+import { loseCloudSpeech, probeCapabilities } from './lib/capabilities'
 import { env } from './config'
 
 /**
@@ -119,6 +119,70 @@ export default function App() {
     s.setPhase('listening')
     sfx.play('listen')
     idleTimer.current = setTimeout(goDormant, window)
+  }
+
+  const armVoice = () =>
+    startVoice({
+      mode,
+      onWake,
+      onSpeechStart,
+      onPartial,
+      onUtterance,
+      onError: onVoiceError,
+      onEngineLost,
+    })
+
+  /**
+   * ElevenLabs refused the key — usually the free credit has run out. Restart
+   * the voice loop on the browser's own recogniser rather than going deaf, and
+   * say so once.
+   */
+  const switchingEngine = useRef(false)
+  const onEngineLost = () => {
+    if (switchingEngine.current) return
+    switchingEngine.current = true
+    loseCloudSpeech()
+    voice.current?.stop()
+    voice.current = null
+    store.getState().setVoice(currentVoiceName())
+    store
+      .getState()
+      .setError('ElevenLabs refused the key — switched to the browser voice. Say that again.')
+    void armVoice()
+      .then((v) => {
+        if (store.getState().micMuted) v.stop()
+        else voice.current = v
+      })
+      .finally(() => {
+        switchingEngine.current = false
+      })
+  }
+
+  /**
+   * F mutes the microphone and F again unmutes it. Muting both silences the
+   * shared stream and stops the voice loop, so neither the wake word nor
+   * Chrome's own recogniser is listening; unmuting starts a fresh loop.
+   */
+  const toggling = useRef(false)
+  const toggleMic = async () => {
+    if (toggling.current) return
+    toggling.current = true
+    try {
+      const s = store.getState()
+      if (!s.micMuted) {
+        s.setMicMuted(true)
+        voice.current?.stop()
+        voice.current = null
+        setMicEnabled(false)
+        if (s.phase === 'listening') goDormant()
+      } else {
+        setMicEnabled(true)
+        voice.current = await armVoice()
+        s.setMicMuted(false)
+      }
+    } finally {
+      toggling.current = false
+    }
   }
 
   // -- one turn -------------------------------------------------------------
@@ -516,15 +580,8 @@ export default function App() {
     await probeCapabilities()
     store.getState().setVoice(currentVoiceName())
 
-    // One voice loop, started once, running until the page closes.
-    voice.current = await startVoice({
-      mode,
-      onWake,
-      onSpeechStart,
-      onPartial,
-      onUtterance,
-      onError: onVoiceError,
-    })
+    // One voice loop, running until the page closes — or until F mutes it.
+    voice.current = await armVoice()
 
     store.getState().setPhase('dormant')
   }
@@ -653,6 +710,16 @@ export default function App() {
         return
       }
 
+      // F mutes and unmutes the microphone. Only once the voice loop exists —
+      // before then there is nothing listening to turn off.
+      if (e.key === 'f' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const phase = store.getState().phase
+        if (phase === 'offline' || phase === 'boot') return
+        e.preventDefault()
+        void toggleMic()
+        return
+      }
+
       // Escape stands the whole thing down — the one thing the old build had
       // no key for at all.
       if (e.key === 'Escape') {
@@ -665,6 +732,8 @@ export default function App() {
       // a missed wake word doesn't cost a take.
       if (e.code !== 'Space' || e.repeat) return
       e.preventDefault()
+      // Muted means nothing is listening, so a turn would only time out.
+      if (store.getState().micMuted) return
 
       const phase = store.getState().phase
       if (phase === 'offline') {
