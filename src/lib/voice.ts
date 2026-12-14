@@ -623,6 +623,15 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   let interim = ''
   let started = false
   let barged = false
+  /**
+   * Results already sent on. Chrome reports a phrase as interim first and
+   * final later — sometimes more than the 900ms quiet gap later. When the
+   * utterance went out carrying the interim text, the late final of the same
+   * words arrived as a fresh result and was sent again: he heard everything
+   * twice. Indices below this are never read a second time.
+   */
+  let seenResults = 0
+  let consumed = 0
   let lastWake = 0
   let lastAlive = Date.now()
   let silenceTimer: ReturnType<typeof setTimeout> | null = null
@@ -658,6 +667,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   const emit = () => {
     const text = `${settled} ${interim}`.replace(/\s+/g, ' ').trim()
     const mode = h.mode()
+    consumed = seenResults
     reset()
     if (!text || mode === 'deaf') return
     if (speakingNow() && !OVERRIDE.test(text)) {
@@ -706,7 +716,8 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     }
     let fresh = ''
     interim = ''
-    for (let i = e.resultIndex; i < e.results.length; i++) {
+    seenResults = e.results.length
+    for (let i = Math.max(e.resultIndex, consumed); i < e.results.length; i++) {
       const chunk = e.results[i][0].transcript as string
       if (e.results[i].isFinal) fresh += chunk
       else interim += chunk
@@ -735,6 +746,9 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
         lastWake = Date.now()
         diag.wakes++
         const trailing = afterWake(heard)
+        // Whatever followed his name is sent now; its late final must not
+        // arrive afterwards as a second question.
+        consumed = seenResults
         reset()
         h.onWake(trailing)
       } else if (settled.length > 400) {
@@ -782,6 +796,9 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   const spin = () => {
     if (stopped || running) return
     rec = new Ctor()
+    // A new recogniser numbers its results from zero again.
+    seenResults = 0
+    consumed = 0
     rec.continuous = true
     rec.interimResults = true
     rec.lang = env.speechLang || 'en-GB'
