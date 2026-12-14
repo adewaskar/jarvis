@@ -28,6 +28,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { describeTime } from './reminders.mjs'
+
 const API = 'https://api.telegram.org'
 /** Telegram's own limit is 4096 characters a message. */
 const CHUNK = 4000
@@ -349,12 +351,24 @@ export function startTelegram(cfg, bridge, log = console) {
     return `Sent${silent ? ' silently (quiet hours)' : ''}. ${limit.left()} left today.`
   }
 
-  /** The tool JARVIS uses. Built per session, like the other in-process servers. */
-  const toolServer = () =>
+  /**
+   * A reminder the user asked for. Not counted against the daily limit and
+   * never silent: being woken by the reminder you set is the point of it.
+   */
+  const remind = async (text) => {
+    if (!owner) throw new Error('Telegram is not paired')
+    await say(owner, text)
+  }
+
+  const reply = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) })
+
+  /** The tools JARVIS uses. Built per session, like the other in-process servers. */
+  const toolServer = (reminders) =>
     createSdkMcpServer({
       name: 'jarvis_telegram',
       version: '1.0.0',
       tools: [
+        ...(reminders ? reminderTools(reminders, reply) : []),
         tool(
           'send_telegram',
           "Send a message to the user's phone over Telegram. Only ever reaches the user. Use it when something they would want to know now happens — a long task finished or failed, something urgent, a reminder they asked for — or when asked to message them. Not for ordinary answers. Limited per day.",
@@ -421,6 +435,7 @@ export function startTelegram(cfg, bridge, log = console) {
   return {
     toolServer,
     notify,
+    remind,
     paired: () => Boolean(owner),
     busy: () => busy,
     stop() {
@@ -429,4 +444,44 @@ export function startTelegram(cfg, bridge, log = console) {
       socket?.close()
     },
   }
+}
+
+/** Schedule, list and cancel reminders, delivered to Telegram when due. */
+function reminderTools(reminders, reply) {
+  return [
+    tool(
+      'schedule_reminder',
+      "Remind the user at a time, by Telegram message. Give in_minutes (\"in 20 minutes\") or at: a local time \"HH:MM\" (the next time the clock reads that) or \"YYYY-MM-DD HH:MM\". Use the current time at the start of the user's message to work out dates. repeat: none, daily, weekdays or weekly. Tell the user the time it was set for, as the result states it.",
+      {
+        text: z.string().describe('What to remind them of, as you would say it to them.'),
+        in_minutes: z.number().optional(),
+        at: z.string().optional(),
+        repeat: z.enum(['none', 'daily', 'weekdays', 'weekly']).optional(),
+      },
+      async (args) => {
+        try {
+          const r = reminders.add(args)
+          const again = r.repeat === 'none' ? '' : `, repeating ${r.repeat}`
+          return reply(`Set for ${describeTime(r.due)}${again} (id ${r.id}).`)
+        } catch (err) {
+          return reply(`Not set: ${err.message}`, true)
+        }
+      },
+    ),
+    tool('list_reminders', 'The reminders still to come, soonest first.', {}, async () => {
+      const all = reminders.list()
+      if (!all.length) return reply('No reminders.')
+      return reply(
+        all
+          .map((r) => `${r.id} · ${describeTime(r.due)}${r.repeat === 'none' ? '' : ` (${r.repeat})`} · ${r.text}`)
+          .join('\n'),
+      )
+    }),
+    tool(
+      'cancel_reminder',
+      'Cancel a reminder by its id, from list_reminders.',
+      { id: z.string() },
+      async ({ id }) => reply(reminders.cancel(id) ? 'Cancelled.' : `No reminder with id ${id}.`),
+    ),
+  ]
 }

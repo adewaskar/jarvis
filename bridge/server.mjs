@@ -25,6 +25,7 @@ import { brainDir, brainPrompt, ensureBrain } from './brain.mjs'
 import { redact } from './redact.mjs'
 import { piperConfig, startPiper } from './piper.mjs'
 import { startTelegram, telegramConfig } from './telegram.mjs'
+import { describeTime, remindersFile, startReminders } from './reminders.mjs'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
@@ -592,18 +593,29 @@ const PROMPT_TELEGRAM = TELEGRAM_CFG.enabled
   them. Use it when something they would want to know now happens — a long
   task finished or failed, something urgent, a reminder they asked for — or
   when they ask you to. Not for ordinary answers, and only a few a day.
-- A question that begins with [Telegram] came from their phone, wherever they
+- A question marked [Telegram] (after the time) came from their phone, wherever they
   are. Answer in short plain text (no Markdown, no HUD panels, no interface
   changes: they cannot see this screen). Your answer is sent back to them
   automatically; do not also send it with send_telegram.
-- A message that begins with [Check-in] is your own moment to reach out. Your
+- Reminders at a time ("remind me at nine", "every weekday at eight", "in
+  twenty minutes") go to their phone: schedule_reminder, list_reminders,
+  cancel_reminder. They survive restarts. Confirm the time it was set for.
+- A message marked [Check-in] is your own moment to reach out. Your
   answer is what gets sent, so write it to them, or answer exactly SKIP.
 
 `
   : ''
 
+const PROMPT_CLOCK = `The time:
+- Each user message starts with the local date and time in brackets, added by
+  the system, not said by the user. Use it for "today", "tomorrow", "in an
+  hour", and when asked the time. Do not read the bracket aloud.
+
+`
+
 const SYSTEM_PROMPT = [
   PROMPT_CORE,
+  PROMPT_CLOCK,
   PROMPT_BLADES,
   DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
@@ -651,11 +663,13 @@ const piper = PIPER_CFG.usable ? startPiper(PIPER_CFG) : null
 /** Telegram, when TELEGRAM_BOT_TOKEN is set (see TELEGRAM_CFG). Started once
  *  the bridge listens. */
 let telegram = null
+let reminders = null
 
 /** Children and pollers to stop when the bridge goes. */
 const onShutdown = () => {
   piper?.stop()
   telegram?.stop()
+  reminders?.stop()
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.once(sig, () => {
@@ -1294,6 +1308,9 @@ if (TELEGRAM_CFG.enabled) {
     header: INTERNAL_HEADER,
     token: INTERNAL_TOKEN,
   })
+  reminders = startReminders({ file: remindersFile(), deliver: (text) => telegram.remind(text) })
+  const pending = reminders.list().length
+  if (pending) console.log(`[jarvis] ${pending} reminder${pending === 1 ? '' : 's'} pending`)
 }
 
 const LOOPBACK = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost'
@@ -1455,7 +1472,9 @@ wss.on('connection', (socket) => {
       if (closed || text == null || gen !== generation) return
       yield {
         type: 'user',
-        message: { role: 'user', content: text },
+        // The clock, which he otherwise has no way to read: "tomorrow at
+        // nine" and "what time is it" both need it.
+        message: { role: 'user', content: `[${describeTime(new Date())}] ${text}` },
         parent_tool_use_id: null,
       }
     }
@@ -1631,7 +1650,7 @@ wss.on('connection', (socket) => {
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
         // Messages to the user's phone. Every session gets it, so he can
         // report from a turn started at the desk as well as on Telegram.
-        ...(telegram ? { jarvis_telegram: telegram.toolServer() } : {}),
+        ...(telegram ? { jarvis_telegram: telegram.toolServer(reminders) } : {}),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk

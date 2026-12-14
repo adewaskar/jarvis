@@ -50,7 +50,13 @@ const DISK_PATH =
 function viaBridge(raw: string, route: 'img' | 'media'): string {
   const src = String(raw ?? '').trim()
   if (!src) return ''
-  const path = src.replace(/^file:\/\//, '')
+  let path = src.replace(/^file:\/\//, '')
+  // Windows: file:///C:/… or a bare C:\… — hand the bridge a drive path.
+  if (/^\/?[A-Za-z]:[\\/]/.test(path)) {
+    try { path = decodeURI(path) } catch { /* keep as given */ }
+    path = path.replace(/^\//, '')
+    return `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`
+  }
   if (DISK_PATH.test(path)) {
     return `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`
   }

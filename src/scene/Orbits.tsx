@@ -41,7 +41,12 @@ const DISK_PATH =
  * rest.
  */
 function resolveSrc(src: string): string {
-  const path = src.replace(/^file:\/\//, '')
+  let path = src.replace(/^file:\/\//, '')
+  // Windows: file:///C:/… or a bare C:\… — hand the bridge a drive path.
+  if (/^\/?[A-Za-z]:[\\/]/.test(path)) {
+    try { path = decodeURI(path) } catch { /* keep as given */ }
+    return `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path.replace(/^\//, ''))}`
+  }
   if (!DISK_PATH.test(path)) return src
   return `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`
 }

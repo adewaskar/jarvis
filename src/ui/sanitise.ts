@@ -45,7 +45,14 @@ function rewriteSrc(el: Element, attr: 'src' | 'poster', route: 'img' | 'media')
   const raw = el.getAttribute(attr) ?? ''
   if (!raw) return
 
-  const path = raw.replace(/^file:\/\//, '')
+  let path = raw.replace(/^file:\/\//, '')
+  // Windows: file:///C:/… or a bare C:\… — hand the bridge a drive path.
+  if (/^\/?[A-Za-z]:[\\/]/.test(path)) {
+    try { path = decodeURI(path) } catch { /* keep as given */ }
+    path = path.replace(/^\//, '')
+    el.setAttribute(attr, `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`)
+    return
+  }
   if (DISK_PATH.test(path)) {
     el.setAttribute(attr, `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`)
     return
