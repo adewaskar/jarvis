@@ -1110,10 +1110,10 @@ const handleRequest = async (req, res) => {
         return res.end(await upstream.text())
       }
       const data = await upstream.json()
-      // What was heard is private, so only in debug mode.
-      if (process.env.JARVIS_DEBUG === '1') {
-        console.log(`[jarvis] heard: ${JSON.stringify((data.text ?? '').trim())}`)
-      }
+      // Shown in the live log, which is the point of it. It stays on this
+      // machine: the terminal and the page's log panel, nowhere else.
+      const heard = (data.text ?? '').trim()
+      if (heard) console.log(`[jarvis] heard: "${clip(heard)}"`)
       res.writeHead(200, { ...cors, 'content-type': 'application/json' })
       return res.end(JSON.stringify({ text: (data.text ?? '').trim() }))
     } catch (err) {
@@ -1236,6 +1236,32 @@ const TOOL_STALL_MS = 10 * 60_000
  */
 const IDLE_RESET_MS =
   Number(process.env.JARVIS_IDLE_RESET_MIN ?? 15) * 60_000
+
+/**
+ * One line about a tool call, for the live log: the tool, and the one argument
+ * that says what it is doing — the command, the page, the file, the search.
+ */
+const clip = (s, n = 200) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim()
+  return t.length > n ? t.slice(0, n - 1) + '…' : t
+}
+const shortTool = (name) =>
+  String(name).replace(/^mcp__jarvis_chrome__/, 'chrome.').replace(/^mcp__jarvis_ui__/, 'ui.')
+    .replace(/^mcp__jarvis_eyes__/, 'eyes.').replace(/^mcp__jarvis__/, '').replace(/^mcp__/, '')
+function describeTool(name, input = {}) {
+  const arg =
+    input.command ?? input.url ?? input.file_path ?? input.notebook_path ??
+    input.pattern ?? input.query ?? input.path ?? input.text ?? input.title ??
+    input.selector ?? input.ref ?? input.reason ?? ''
+  return `${shortTool(name)}${arg ? ` ${clip(arg, 160)}` : ''}`
+}
+const resultText = (content) =>
+  clip(
+    Array.isArray(content)
+      ? content.map((c) => (c?.type === 'text' ? c.text : `[${c?.type ?? '?'}]`)).join(' ')
+      : content,
+    200,
+  )
 
 /**
  * What to tell the browser when a turn ends badly. Plain sentences, because
@@ -1362,6 +1388,9 @@ wss.on('connection', (socket) => {
    */
   const seenTools = new Set()
   const heldTools = new Map()
+  let lastServers = null
+  /** Tool names by call id, so a result in the live log can say whose it is. */
+  const toolNames = new Map()
 
   /**
    * Resolves when the turn in flight has actually finished.
@@ -1534,7 +1563,9 @@ wss.on('connection', (socket) => {
       // stays so that anything the CLI does ask about is still decided here.
       canUseTool: async (toolName) => {
         const ok = decideTool(toolName)
-        console.log(`[jarvis] tool ${toolName} -> ${ok ? 'allow' : 'deny'}`)
+        // Allowed calls are already in the log as they start; only say so
+        // when one is refused.
+        if (!ok) console.log(`[jarvis] tool ${toolName} -> deny`)
         return ok
           ? { behavior: 'allow' }
           : {
@@ -1651,6 +1682,8 @@ wss.on('connection', (socket) => {
             // than partial events. Deduped against the stream_event path.
             for (const block of msg.content ?? msg.message?.content ?? []) {
               if (block.type === 'tool_use') {
+                toolNames.set(block.id, block.name)
+                console.log(`[jarvis] → ${describeTool(block.name, block.input)}`)
                 announceTool(block.id, block.name)
               }
             }
@@ -1665,6 +1698,13 @@ wss.on('connection', (socket) => {
             if (!Array.isArray(blocks)) break
             for (const block of blocks) {
               if (block?.type === 'tool_result') {
+                const name = shortTool(toolNames.get(block.tool_use_id) ?? 'tool')
+                toolNames.delete(block.tool_use_id)
+                if (block.is_error === true) {
+                  console.warn(`[jarvis] ✗ ${name}: ${resultText(block.content)}`)
+                } else {
+                  console.log(`[jarvis] ✓ ${name} ${resultText(block.content).slice(0, 120)}`)
+                }
                 running.delete(block.tool_use_id)
                 settleTool(block.tool_use_id, block.is_error === true)
               }
@@ -1679,6 +1719,10 @@ wss.on('connection', (socket) => {
             // nothing to say — the HUD stops spinning and JARVIS stands there
             // silent. Say what happened instead.
             if (msg.subtype === 'success') {
+              console.log(
+                `[jarvis] ◀ answer (${((msg.duration_ms ?? 0) / 1000).toFixed(1)}s, ` +
+                  `$${(msg.total_cost_usd ?? 0).toFixed(3)}): "${clip(msg.result, 300)}"`,
+              )
               sendTurn({
                 type: 'done',
                 text: msg.result ?? '',
@@ -1723,7 +1767,12 @@ wss.on('connection', (socket) => {
                 .filter((s) => s.status !== 'needs-auth' && s.status !== 'failed')
                 .map((s) => s.name)
               send({ type: 'ready', servers: usable })
-              console.log(`[jarvis] ${usable.length} MCP servers available`)
+              // Emitted at the start of every turn; only worth a line when it
+              // has something new to say.
+              if (usable.join() !== lastServers) {
+                lastServers = usable.join()
+                console.log(`[jarvis] MCP servers: ${usable.join(', ') || 'none'}`)
+              }
             }
             break
         }
@@ -1755,7 +1804,7 @@ wss.on('connection', (socket) => {
     }
 
     if (msg.type === 'ask' && typeof msg.text === 'string') {
-      if (process.env.JARVIS_DEBUG === '1') console.log('[jarvis] question received')
+      console.log(`[jarvis] ▶ question: "${clip(msg.text, 300)}"`)
       /**
        * Queued behind any interrupt that is still settling.
        *

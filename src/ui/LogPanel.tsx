@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { captureFaceLogs, clearLogs, getLogs, subscribeLogs } from '../lib/logs'
+import { addLog, captureFaceLogs, clearLogs, getLogs, subscribeLogs } from '../lib/logs'
+import { useStore } from '../store'
 
 /**
  * The live log. Press A to show it.
@@ -12,6 +13,20 @@ import { captureFaceLogs, clearLogs, getLogs, subscribeLogs } from '../lib/logs'
  */
 
 captureFaceLogs()
+
+/**
+ * What the interface itself is doing, in the same log as the bridge: every
+ * error it puts on screen, each change of phase, and the microphone going on
+ * or off. Subscribed here, once, rather than threaded through App.
+ */
+const faceLine = (level: 'log' | 'warn' | 'error', text: string) =>
+  addLog({ time: new Date().toTimeString().slice(0, 8), level, source: 'face', text })
+
+useStore.subscribe((s, prev) => {
+  if (s.error && s.error !== prev.error) faceLine('error', `on screen: ${s.error}`)
+  if (s.phase !== prev.phase) faceLine('log', `${prev.phase} → ${s.phase}`)
+  if (s.micMuted !== prev.micMuted) faceLine('log', s.micMuted ? 'microphone muted' : 'microphone on')
+})
 
 export function LogPanel() {
   const [open, setOpen] = useState(false)
