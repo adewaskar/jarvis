@@ -6,12 +6,10 @@ import type { Drive } from './Scene'
 /**
  * The reactor.
  *
- * Modelled on the JARVIS: A Second Screen Experience interface rather than on
- * the suit HUD, because that is the thing this app actually is — an assistant
- * you talk to, sitting idle and listening, not a targeting display. That
- * interface is one big COMPLETE ring: a soft teal torus with a dusty, eroded
- * outer edge and a finely textured disc inside it, on near-black. There is no
- * compass, there are no gauges, and nothing is a broken arc.
+ * Modelled on Tony Stark's palladium arc reactor from the first film: a
+ * white-hot core behind a lens, a machined collar, ten copper-wound coils set
+ * radially with the core's light leaking through the gaps between them, and a
+ * bolted outer housing. The coil ring turns slowly inside the fixed housing.
  *
  * It is drawn as a single camera-facing plane with a polar fragment shader
  * rather than as geometry. Everything here is a function of radius and angle,
@@ -75,121 +73,121 @@ const fragment = /* glsl */ `
   }
 
   #define TAU 6.28318530718
+  #define SEG 10.0
+  #define BOLTS 10.0
 
   void main() {
-    // The shader field is scaled up so the ring sits in the middle of the
-    // frame with dark margin around it — the reference disc, not something that
-    // fills the screen edge to edge. Angle is scale-invariant, so the erosion
-    // pattern is untouched.
+    // The field is scaled so the housing's outer rim sits at 0.74, which is the
+    // radius the framing in Core() is computed against.
     vec2 p = (vUv * 2.0 - 1.0) * uZoom;
     float r = length(p);
     float a = atan(p.y, p.x);
 
-    // Sampling the turbulence on the unit circle rather than on p keeps it
-    // continuous across the -pi/pi seam, which a plain atan lookup is not.
-    vec2 ring = vec2(cos(a), sin(a));
-
-    // -- the main ring ------------------------------------------------------
-    // Its radius wanders on two scales, so the outline is never a clean
-    // geometric circle — this dusty, breathing edge is the whole character of
-    // the thing. The slow term drifts; the fine term shivers.
-    float wob   = fbm(ring * 2.6 + vec2(uPhase * 0.22, 0.0)) * 0.055;
-    float grain = fbm(ring * 9.0 - vec2(uPhase * 0.4, 0.0)) * 0.020;
-    float R = 0.74 + wob + grain + uLevel * 0.03;
-
-    // Erosion: the outer boundary is eaten away in patches, so the ring reads
-    // as something luminous and unstable rather than as a drawn stroke.
-    float erode = smoothstep(-0.25, 0.35, fbm(ring * 5.0 + vec2(uPhase * 0.5, 3.0)));
-
     // -- style ---------------------------------------------------------------
-    // Weights on the terms that already exist rather than three shaders or
-    // three meshes. Every k below is exactly 1.0 and the body fill is exactly
-    // 0.0 at uStyle 0, so 'ring' is the authored look untouched, term for term.
-    //
-    // 'sphere' fills the interior and lets the outline go soft, which is the
-    // whole difference between a body and a drawn circle. 'wire' does the
-    // opposite: it keeps only the things that are genuinely lines — the
-    // concentric hairlines and the polar weave — and drops the washes and the
-    // glow that were filling the space between them.
+    // Weights on the terms that already exist. Every k is exactly 1.0 and the
+    // body fill exactly 0.0 at uStyle 0, so 'ring' is the authored look.
+    // 'sphere' fills the interior and softens the hardware; 'wire' keeps only
+    // the things that are genuinely lines.
     float wSphere = clamp(1.0 - abs(uStyle - 1.0), 0.0, 1.0);
     float wWire   = clamp(1.0 - abs(uStyle - 2.0), 0.0, 1.0);
 
-    float kOutline = mix(1.0, 0.45, wSphere) * mix(1.0, 0.70, wWire);
-    float kDust    = mix(1.0, 0.30, wSphere) * mix(1.0, 0.80, wWire);
-    float kLines   = mix(1.0, 0.35, wSphere) * mix(1.0, 3.00, wWire);
-    float kMesh    = mix(1.0, 0.60, wSphere) * mix(1.0, 2.60, wWire);
+    float kOutline = mix(1.0, 0.45, wSphere) * mix(1.0, 1.20, wWire);
+    float kLines   = mix(1.0, 0.35, wSphere) * mix(1.0, 2.40, wWire);
+    float kMesh    = mix(1.0, 0.60, wSphere) * mix(1.0, 0.25, wWire);
     float kWash    = mix(1.0, 1.60, wSphere) * mix(1.0, 0.00, wWire);
-    float kGlow    = mix(1.0, 2.20, wSphere) * mix(1.0, 0.30, wWire);
+    float kGlow    = mix(1.0, 2.00, wSphere) * mix(1.0, 0.30, wWire);
 
-    float outer = band(r, R, 0.030) * (0.45 + erode * 0.6);
-    // A second, tighter pass just inside gives the ring an inner wall, which is
-    // what makes it read as a tube seen slightly from the front.
-    float wall  = band(r, R - 0.055, 0.020) * 0.5;
-    // A fine bright filament riding the outer edge.
-    float edge  = band(r, R + 0.004, 0.007) * (0.5 + uLevel * 0.45);
+    // -- 1. the core ---------------------------------------------------------
+    // A white-hot disc with a faint living shimmer, blown out by bloom.
+    float shimmer = fbm(p * 9.0 + vec2(uPhase * 0.7, -uPhase * 0.5));
+    float coreR   = 0.165 + uLevel * 0.012;
+    float coreDisc = smoothstep(coreR, coreR - 0.022, r);
+    float coreHot  = exp(-pow(r / (coreR * 0.55), 2.0));
+    float core = coreDisc * (0.55 + shimmer * 0.25 + uLevel * 0.5)
+               + coreHot * (0.6 + uLevel * 0.6);
 
-    // Dust: a scatter of bright motes clinging to the outer edge, densest right
-    // at the rim and thinning outward, so the ring dissolves into grains rather
-    // than ending at a line. This is the single most reference-accurate detail.
-    float speck = fbm(ring * 46.0 + vec2(uPhase * 0.15, 11.0));
-    speck = pow(max(speck, 0.0), 3.0);
-    float dust = speck * band(r, R + 0.028, 0.055) * (1.4 + uLevel);
+    // -- 2. the collar -------------------------------------------------------
+    // The lens rim hugging the core and the two machined rings between it and
+    // the coils.
+    float lens = band(r, coreR + 0.012, 0.006) * 0.9
+               + band(r, 0.235, 0.004) * 0.45
+               + band(r, 0.292, 0.007) * 0.60;
+    float collar = smoothstep(0.20, 0.215, r) * (1.0 - smoothstep(0.30, 0.315, r))
+                 * (0.05 + uLevel * 0.06);
 
-    // -- radar sweep --------------------------------------------------------
-    // A soft luminous wedge travelling around the ring, leaving a fading wake
-    // behind it — the one moving element the eye locks onto. Its wake also
-    // rekindles the dust it passes, so the edge glitters in its path.
+    // -- 3. the coils --------------------------------------------------------
+    // Ten copper-wound blocks set radially round the core, with the core's
+    // light leaking through the gaps between them. The coil ring turns slowly
+    // against the static housing, so the spin multiplier still reads as effort.
+    float sa   = a - uPhase * 0.10;
+    float cell = fract(sa / TAU * SEG);
+    // Arc length from the nearest gap's centre line, so the gaps stay the same
+    // width all the way out instead of fanning open like pie slices.
+    float arc  = (0.5 - abs(cell - 0.5)) * TAU / SEG * r;
+    float gap  = 0.016;
+    float inSeg = smoothstep(gap, gap + 0.005, arc);
+
+    float rIn = 0.325, rOut = 0.575;
+    float span = smoothstep(rIn - 0.004, rIn + 0.004, r)
+               * (1.0 - smoothstep(rOut - 0.004, rOut + 0.004, r));
+    float coil = inSeg * span;
+    float t = clamp((r - rIn) / (rOut - rIn), 0.0, 1.0);
+
+    // The windings: fine wires running inner to outer, side by side.
+    float wire = pow(sin(cell * TAU * 14.0) * 0.5 + 0.5, 3.0);
+    float coilBody = coil * (0.08 + 0.20 * (1.0 - t)) * (0.6 + uLevel * 0.6);
+    float coilWire = coil * wire * (0.08 + 0.22 * (1.0 - t)) * (0.7 + uLevel * 0.5);
+    // Each block's edges catch the light coming through the gaps.
+    float segRim = span * band(arc, gap + 0.006, 0.004) * 0.65
+                 + coil * band(r, rIn + 0.006, 0.005) * 0.80
+                 + coil * band(r, rOut - 0.005, 0.004) * 0.40;
+    float leak = span * (1.0 - inSeg) * (0.35 + 0.40 * (1.0 - t)) * (0.6 + uLevel * 0.8);
+
+    // -- 4. the housing ------------------------------------------------------
+    // A machined outer casing with a bright inner lip, two grooves and a ring
+    // of bolt heads. It does not turn.
+    float hIn = 0.605, hOut = 0.74;
+    float housing = smoothstep(hIn, hIn + 0.006, r) * (1.0 - smoothstep(hOut - 0.006, hOut, r));
+    float hBody   = housing * 0.05 * (1.0 + 0.5 * sin(a * 2.0 + 1.0));
+    float grooves = band(r, 0.640, 0.0025) * 0.40 + band(r, 0.708, 0.0025) * 0.35;
+    float lip     = band(r, hIn, 0.006) * (0.8 + uLevel * 0.5);
+    float rim     = band(r, hOut, 0.005) * 0.75;
+    float channel = band(r, 0.590, 0.012) * (0.30 + uLevel * 0.40);
+
+    float bk = floor(a / TAU * BOLTS + 0.5);
+    float ba = bk * TAU / BOLTS;
+    float bd = length(p - 0.674 * vec2(cos(ba), sin(ba)));
+    float bolt = band(bd, 0.013, 0.0035) * 0.8 + smoothstep(0.006, 0.0, bd) * 0.3;
+
+    // -- sweep ---------------------------------------------------------------
+    // A light travelling round the hardware with a fading wake, so there is
+    // always one moving thing for the eye to follow.
     float sweepA = mod(uPhase * 0.55, TAU);
-    float dA = mod(a - sweepA + TAU + 3.14159, TAU) - 3.14159; // signed, wrapped
-    // Both edges eased. A hard step on the leading edge cuts the wake off with
-    // a visible radial seam, which reads as a rendering fault rather than as a
-    // sweep — it was the one artefact in the whole ring.
+    float dA = mod(a - sweepA + TAU + 3.14159, TAU) - 3.14159;
     float wake = smoothstep(-2.6, -0.15, dA) * (1.0 - smoothstep(0.0, 0.22, dA));
-    float radar = wake * band(r, R - 0.02, 0.075) * (0.55 + uLevel * 0.45);
+    float radar = wake * (coil * 0.30 + leak * 0.50 + housing * 0.20 + lip * 0.4)
+                * (0.5 + uLevel * 0.5);
 
-    // -- concentric hairlines inside ---------------------------------------
-    float lines =
-        band(r, 0.615, 0.0035) * 0.45
-      + band(r, 0.560, 0.0030) * 0.28
-      + band(r, 0.470, 0.0035) * 0.36;
+    // A slow pulse rippling out from the core, the reactor's heartbeat.
+    float pulse = band(r, fract(uPhase * 0.08) * 0.74, 0.020) * 0.18;
 
-    // -- the textured core disc --------------------------------------------
-    // Two counter-rotating polar meshes, dense enough to read as a woven
-    // membrane rather than as stripes. The counter-rotation keeps it alive
-    // without ever resolving into a direction the eye can follow.
-    float m1 = (sin(a * 96.0 + uPhase * 0.6) * 0.5 + 0.5)
-             * (sin(r * 210.0) * 0.5 + 0.5);
-    float m2 = (sin(a * 60.0 - uPhase * 0.4) * 0.5 + 0.5)
-             * (sin(r * 150.0 - uPhase) * 0.5 + 0.5);
-    float mesh = mix(m1, m2, 0.5);
-    float core = smoothstep(0.40, 0.36, r);
-    float coreTex = core * (0.04 * kWash + mesh * 0.12 * kMesh) * (0.55 + uLevel * 0.9);
-    // The disc's own soft rim.
-    float coreEdge = band(r, 0.385, 0.010) * (0.55 + uLevel * 0.5);
+    // -- glow ----------------------------------------------------------------
+    float bloom = exp(-r * 4.0) * (0.25 + uLevel * 0.40);
+    float halo  = band(r, 0.77, 0.035) * (0.06 + uLevel * 0.08);
 
-    // A slow pulse rippling out through the core, the reactor's heartbeat.
-    float pulse = band(r, fract(uPhase * 0.08) * 0.40, 0.020) * core * 0.45;
+    float bodyFill = wSphere * smoothstep(0.76, 0.40, r) * (0.10 + uLevel * 0.10);
 
-    // -- inner glow ---------------------------------------------------------
-    float bloom = exp(-r * 3.4) * (0.16 + uLevel * 0.34);
-
-    // The one term with no counterpart in the ring: a solid interior out to the
-    // wandering rim, so the sphere is lit all the way across instead of being a
-    // hoop with a textured disc floating in the middle of it.
-    float bodyFill = wSphere * smoothstep(R + 0.02, R - 0.32, r)
-                   * (0.10 + uLevel * 0.10);
-
-    float v = (outer + wall + edge + coreEdge) * kOutline
-            + dust * kDust
-            + radar
-            + lines * kLines
-            + coreTex + pulse
-            + bloom * kGlow
+    float v = (lip + rim + segRim + lens) * kOutline
+            + (grooves + bolt + coilWire) * kLines
+            + coilBody * kMesh
+            + (leak + channel + hBody + collar) * kWash
+            + (core + bloom + halo) * kGlow
+            + radar + pulse
             + bodyFill;
 
-    // The moving highlights run hot; the body of the ring keeps its hue.
+    // The core and the light leaking from it run hot; the hardware keeps its hue.
     vec3 col = mix(uColor, uHot,
-      clamp(edge * 1.3 + radar * 0.7 + pulse * 0.5 + dust * 0.4, 0.0, 1.0));
+      clamp(core * 0.9 + lip * 0.4 + leak * 0.3 + segRim * 0.3 + radar * 0.6, 0.0, 1.0));
 
     // Radial reveal on power-up: the ring assembles from the centre outward.
     v *= smoothstep(0.0, 0.35, uOpen - r * 0.45);
