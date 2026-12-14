@@ -1166,6 +1166,9 @@ console.log(
  * recovers before the page gives up. A tool that is running gets much longer.
  */
 const STALL_MS = 100_000
+
+/** Most model calls one question may take. JARVIS_MAX_TURNS overrides. */
+const MAX_TURNS = Number(process.env.JARVIS_MAX_TURNS) || 80
 const TOOL_STALL_MS = 10 * 60_000
 
 /**
@@ -1430,7 +1433,10 @@ wss.on('connection', (socket) => {
       // without this line nothing in the project has a say at all.
       model: MODEL,
       effort: EFFORT,
-      maxTurns: 24,
+      // One step is one model call; a browser task spends one per click, read
+      // and screenshot, and 24 cut real tasks off half way. The stall watchdog,
+      // not this, is what catches a turn that has stopped making progress.
+      maxTurns: MAX_TURNS,
       // Nothing resumes a JARVIS session — every socket starts a new one — so
       // the transcript the SDK writes by default is only ever a record: every
       // question, every tool result (a page JARVIS read, a mail it opened, a
