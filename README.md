@@ -248,6 +248,37 @@ The reactor itself is drawn as the Mark I palladium arc reactor — a white-hot
 core, ten copper coils turning inside a bolted housing — at half scale by
 default.
 
+### JARVIS on Telegram
+
+Write to JARVIS from anywhere, and let him write to you. The bridge polls
+Telegram itself, so nothing on your machine is opened to the internet.
+
+1. In Telegram, talk to **@BotFather**, send `/newbot`, and copy the token it
+   gives you.
+2. Give it to the bridge as `TELEGRAM_BOT_TOKEN` — an environment variable, not
+   a file in this repository. On Windows, for good:
+   `[Environment]::SetEnvironmentVariable('TELEGRAM_BOT_TOKEN','<token>','User')`
+3. Restart the bridge. It prints a pairing code (also in the live log, **A**):
+   send `/start <code>` to your bot. That chat is now the only one he answers,
+   saved in `~/.jarvis/telegram.json`; every other chat is ignored.
+
+Then:
+
+- **You write, he answers** — with his tools and memory, in a session of his
+  own. `/nieuw` starts a fresh conversation. Text only for now.
+- **He writes to you** with the `send_telegram` tool when something warrants it:
+  a long task done or failed, something urgent, a reminder you asked for. It
+  can reach only your chat and sends at most `JARVIS_TELEGRAM_MAX_PER_DAY` (20)
+  a day. Outside urgent messages it arrives silently in the quiet hours
+  (`JARVIS_TELEGRAM_QUIET`, default `22-8`).
+- **Now and then, unprompted**, if you set `JARVIS_TELEGRAM_CHECKIN_HOURS`:
+  roughly that often, outside the quiet hours, he is offered the chance to
+  message you and stays silent when he has nothing worth saying. Each check-in
+  is a model call.
+
+> With writes on, your Telegram account can now drive this computer. Turn on
+> Telegram's two-step verification.
+
 ### JARVIS can change his own code
 
 Set `JARVIS_FILE_ROOTS` to this repository's folder and start with writes on,
@@ -336,6 +367,11 @@ Everything is optional in bridge mode. Frontend settings live in `.env.local`
 | `JARVIS_DEBUG` | off | `1` logs every raw agent message to the bridge terminal, on top of the live log |
 | `JARVIS_VOICE_ID` | none | ElevenLabs voice id |
 | `ELEVENLABS_API_KEY` | none | Optional; enables the ElevenLabs voice + Scribe |
+| `TELEGRAM_BOT_TOKEN` | none | Your bot's token from @BotFather; turns [Telegram](#jarvis-on-telegram) on |
+| `JARVIS_TELEGRAM_CHAT_ID` | paired chat | Fix the one chat he answers, instead of pairing |
+| `JARVIS_TELEGRAM_MAX_PER_DAY` | `20` | Most messages he may send you unprompted in a day |
+| `JARVIS_TELEGRAM_QUIET` | `22-8` | Hours (from-to) when non-urgent messages arrive silently and check-ins wait |
+| `JARVIS_TELEGRAM_CHECKIN_HOURS` | off | Roughly how often he may message you of his own accord |
 | `JARVIS_ELEVENLABS` | on | `0` ignores the key for voice and hearing and leaves out the `elevenlabs` tool server, e.g. when the credit has run out |
 | `JARVIS_TTS` | automatic | `elevenlabs` or `browser` to keep the local Piper voice out |
 | `JARVIS_PIPER_DIR` | `~/.jarvis/piper` | Where Piper's `venv/` and `voices/` are |
@@ -479,7 +515,8 @@ not forward it.
 `npm test` runs the bridge's tests with Node's built-in runner. They cover the
 network binding, the tool policy, the MCP server allowlist, the permanent memory
 (`test/brain.test.mjs`), the log redaction (`test/redact.test.mjs`), the
-Piper voice selection (`test/piper.test.mjs`) and the
+Piper voice selection (`test/piper.test.mjs`), Telegram against a fake Bot API
+(`test/telegram.test.mjs`) and the
 WSL browser relay, which runs only under WSL. The network and allowlist tests start the
 bridge on a random loopback port, and none of the tests opens an agent session.
 
@@ -515,6 +552,9 @@ The bridge's defences live in `bridge/server.mjs` and `bridge/policy.mjs`:
   logged line — bearer tokens, API keys, passwords, logins in URLs — are
   replaced with `[redacted]` before it reaches the terminal or the page
   (`bridge/redact.mjs`).
+- Telegram answers one paired chat only, the `send_telegram` tool takes no
+  recipient, and in-process clients join the socket with a per-start secret
+  rather than an Origin a browser could fake.
 - `npm start -- --read-only` stays read-only even when the shell already
   exports `JARVIS_ALLOW_WRITES=1`.
 

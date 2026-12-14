@@ -153,6 +153,12 @@ export function decideTool(name, allowWrites = false) {
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
 
+    // Messages to the user's own phone. The server takes no recipient — it can
+    // reach only the one paired chat — and caps itself per day, so it is not
+    // an action on anyone else's behalf. Withholding it in read-only mode
+    // would only stop JARVIS saying that something needs attention.
+    if (server === 'jarvis_telegram') return true
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites

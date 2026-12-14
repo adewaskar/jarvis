@@ -20,6 +20,8 @@ test('hides well-known key formats on their own', () => {
   leaks(`export KEY=${anthropic}`, anthropic.slice(13))
   leaks(`git push https://${github}@github.com/x`, github.slice(4))
   leaks(`key ${google}`, google.slice(4))
+  const telegram = `123456789:AA${'Fake0'.repeat(7)}`
+  leaks(`bot token ${telegram}`, telegram.slice(12))
 })
 
 test('hides named secrets, flags and URL logins', () => {

@@ -24,6 +24,8 @@ import { visionServer } from './vision.mjs'
 import { brainDir, brainPrompt, ensureBrain } from './brain.mjs'
 import { redact } from './redact.mjs'
 import { piperConfig, startPiper } from './piper.mjs'
+import { startTelegram, telegramConfig } from './telegram.mjs'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -581,6 +583,25 @@ const PROMPT_SELF = SELF_EDIT
 `
   : ''
 
+/** Telegram settings: the bot token and the paired chat. See telegram.mjs. */
+const TELEGRAM_CFG = telegramConfig()
+
+const PROMPT_TELEGRAM = TELEGRAM_CFG.enabled
+  ? `Telegram:
+- You can message the user's phone with send_telegram. It only ever reaches
+  them. Use it when something they would want to know now happens — a long
+  task finished or failed, something urgent, a reminder they asked for — or
+  when they ask you to. Not for ordinary answers, and only a few a day.
+- A question that begins with [Telegram] came from their phone, wherever they
+  are. Answer in short plain text (no Markdown, no HUD panels, no interface
+  changes: they cannot see this screen). Your answer is sent back to them
+  automatically; do not also send it with send_telegram.
+- A message that begins with [Check-in] is your own moment to reach out. Your
+  answer is what gets sent, so write it to them, or answer exactly SKIP.
+
+`
+  : ''
+
 const SYSTEM_PROMPT = [
   PROMPT_CORE,
   PROMPT_BLADES,
@@ -588,6 +609,7 @@ const SYSTEM_PROMPT = [
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
   PROMPT_SELF,
+  PROMPT_TELEGRAM,
   PROMPT_TOOLS,
 ].join('')
 
@@ -625,15 +647,23 @@ let elevenRefused = false
  */
 const PIPER_CFG = piperConfig()
 const piper = PIPER_CFG.usable ? startPiper(PIPER_CFG) : null
-if (piper) {
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.once(sig, () => {
-      piper.stop()
-      process.exit(0)
-    })
-  }
-  process.once('exit', () => piper.stop())
+
+/** Telegram, when TELEGRAM_BOT_TOKEN is set (see TELEGRAM_CFG). Started once
+ *  the bridge listens. */
+let telegram = null
+
+/** Children and pollers to stop when the bridge goes. */
+const onShutdown = () => {
+  piper?.stop()
+  telegram?.stop()
 }
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(sig, () => {
+    onShutdown()
+    process.exit(0)
+  })
+}
+process.once('exit', onShutdown)
 const noteElevenStatus = (status) => {
   if ((status === 401 || status === 402) && !elevenRefused) {
     elevenRefused = true
@@ -1204,6 +1234,20 @@ const server = http.createServer((req, res) => {
   })
 })
 
+/**
+ * In-process clients — Telegram — talk to the agent over this same socket, so
+ * they get a session exactly like the page's. They are not browsers and send
+ * no Origin; instead they prove they are this process with a token that exists
+ * only in its memory, made fresh at every start.
+ */
+const INTERNAL_HEADER = 'x-jarvis-internal'
+const INTERNAL_TOKEN = randomBytes(32).toString('hex')
+const isInternal = (req) => {
+  const given = req.headers[INTERNAL_HEADER]
+  if (typeof given !== 'string' || given.length !== INTERNAL_TOKEN.length) return false
+  return timingSafeEqual(Buffer.from(given), Buffer.from(INTERNAL_TOKEN))
+}
+
 const wss = new WebSocketServer({
   server,
   // The handshake is the only place a page can be turned away, so it happens
@@ -1220,6 +1264,7 @@ const wss = new WebSocketServer({
       console.warn(`[jarvis] rejected websocket for host ${req.headers.host ?? '(none)'}`)
       return done(false, 403, 'Forbidden')
     }
+    if (isInternal(req)) return done(true)
     if (!originAllowed(origin)) {
       console.warn(
         `[jarvis] rejected websocket from origin ${origin ?? '(none)'}` +
@@ -1242,6 +1287,14 @@ server.on('error', (err) => {
   process.exit(1)
 })
 await new Promise((resolve) => server.listen(PORT, HOST, resolve))
+
+if (TELEGRAM_CFG.enabled) {
+  telegram = startTelegram(TELEGRAM_CFG, {
+    url: `ws://127.0.0.1:${server.address().port}/`,
+    header: INTERNAL_HEADER,
+    token: INTERNAL_TOKEN,
+  })
+}
 
 const LOOPBACK = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost'
 const bound = server.address()
@@ -1576,6 +1629,9 @@ wss.on('connection', (socket) => {
           : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        // Messages to the user's phone. Every session gets it, so he can
+        // report from a turn started at the desk as well as on Telegram.
+        ...(telegram ? { jarvis_telegram: telegram.toolServer() } : {}),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk

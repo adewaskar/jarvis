@@ -121,3 +121,9 @@ test('only the built-ins JARVIS uses are offered', () => {
   }
   assert.ok(builtinTools(true).includes('Bash'))
 })
+
+test('messages to the paired phone are allowed even read-only', () => {
+  assert.equal(decideTool('mcp__jarvis_telegram__send_telegram', false), true)
+  // Another server's send stays behind the write gate.
+  assert.equal(decideTool('mcp__someone__send_message', false), false)
+})
