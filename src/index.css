@@ -1547,6 +1547,10 @@ kbd {
 .logpanel {
   right: auto;
   left: 1rem;
+  /* Unlike the diagnostics panel it inherits from, this one is used: it is
+     scrolled and has a button. Above the HUD chrome so clicks reach it. */
+  pointer-events: auto;
+  z-index: 90;
   width: min(38rem, calc(100vw - 2rem));
   display: flex;
   flex-direction: column;
