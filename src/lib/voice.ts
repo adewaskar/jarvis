@@ -795,21 +795,32 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
 
   const spin = () => {
     if (stopped || running) return
-    rec = new Ctor()
+    // Every handler checks it still belongs to the current recogniser. Without
+    // that, the heartbeat's aborted session fired its onend late, nulled the
+    // NEW session's reference and spun up a third: two recognisers live, one
+    // untracked, and stop() — the F mute — could only abort the tracked one.
+    // The orphan kept listening through the mute.
+    const mine = new Ctor()
+    rec = mine
     // A new recogniser numbers its results from zero again.
     seenResults = 0
     consumed = 0
-    rec.continuous = true
-    rec.interimResults = true
-    rec.lang = env.speechLang || 'en-GB'
-    rec.onstart = () => {
+    mine.continuous = true
+    mine.interimResults = true
+    mine.lang = env.speechLang || 'en-GB'
+    mine.onstart = () => {
+      if (rec !== mine) return
       running = true
       diag.running = true
       diag.sessions++
       touch()
     }
-    rec.onresult = onResult
-    rec.onerror = (ev: any) => {
+    mine.onresult = (e: any) => {
+      if (rec !== mine || stopped) return
+      onResult(e)
+    }
+    mine.onerror = (ev: any) => {
+      if (rec !== mine) return
       diag.lastError = String(ev.error ?? '')
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
         stopped = true
@@ -817,7 +828,8 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
         h.onError('Microphone access was refused — voice input is unavailable.')
       }
     }
-    rec.onend = () => {
+    mine.onend = () => {
+      if (rec !== mine) return
       running = false
       diag.running = false
       touch()
@@ -825,8 +837,9 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       if (!stopped) setTimeout(spin, 80)
     }
     try {
-      rec.start()
+      mine.start()
     } catch {
+      if (rec === mine) rec = null
       running = false
       setTimeout(spin, 250)
     }

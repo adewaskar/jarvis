@@ -287,6 +287,10 @@ export default function App() {
 
   /** What the voice loop should do with what it hears, derived from phase. */
   const mode = (): VoiceMode => {
+    // Muted is deaf, whatever the phase. Stopping the loop should already be
+    // enough, but a recogniser that outlived its stop() (see startBrowserVoice)
+    // still asks this before it acts, so this is the line that actually holds.
+    if (store.getState().micMuted) return 'deaf'
     switch (store.getState().phase) {
       case 'offline':
       case 'boot':
@@ -302,6 +306,7 @@ export default function App() {
   }
 
   const onWake = (trailing: string) => {
+    if (store.getState().micMuted) return
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot') return
 
@@ -333,6 +338,7 @@ export default function App() {
    * immediately, whatever he was doing.
    */
   const onSpeechStart = () => {
+    if (store.getState().micMuted) return
     clearIdle()
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
@@ -355,6 +361,7 @@ export default function App() {
   }
 
   const onUtterance = (text: string) => {
+    if (store.getState().micMuted) return
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot' || phase === 'dormant') return
 
