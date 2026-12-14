@@ -1,5 +1,9 @@
 # Starts JARVIS (bridge + interface) if it isn't running yet, then opens it in
 # its own Chrome window. Used by the JARVIS desktop shortcut.
+#
+# JARVIS may act (shell, files, browser, memory) as with npm start; pass
+# -ReadOnly to start him without that.
+param([switch]$ReadOnly)
 
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -23,10 +27,13 @@ $faceUp = Test-Listening 5173
 
 if (-not $bridgeUp -and -not $faceUp) {
   # npm start runs both halves and copies the hand-tracking files if needed.
-  Start-Process cmd.exe -ArgumentList '/k', 'title JARVIS server && npm.cmd start' `
+  $start = if ($ReadOnly) { 'npm.cmd start -- --read-only' } else { 'npm.cmd start' }
+  Start-Process cmd.exe -ArgumentList '/k', "title JARVIS server && $start" `
     -WorkingDirectory $root -WindowStyle Minimized
 } else {
-  if (-not $bridgeUp) { Start-Part 'JARVIS bridge' 'bridge' }
+  # The same write mode as npm start above: plain `npm run bridge` is
+  # read-only, which would quietly stop him acting and remembering.
+  if (-not $bridgeUp) { Start-Part 'JARVIS bridge' $(if ($ReadOnly) { 'bridge' } else { 'bridge:writes' }) }
   if (-not $faceUp) { Start-Part 'JARVIS interface' 'dev' }
 }
 

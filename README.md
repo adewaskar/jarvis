@@ -60,8 +60,9 @@ browser) by default; `npm start -- --read-only` starts him without them. See
 
 **On Windows** there is a launcher in `launcher/`: `launch-jarvis.ps1` starts
 whichever half is not already running, waits for both, and opens the interface
-in its own Chrome app window. Point a desktop shortcut at it, with
-`launcher/jarvis.ico` as the icon.
+in its own Chrome app window, with writes on like `npm start` (`-ReadOnly` to
+start without). Point a desktop shortcut at it, with `launcher/jarvis.ico` as
+the icon.
 
 Prefer two terminals? Run them separately instead:
 
@@ -185,6 +186,10 @@ Documents there), or wherever `JARVIS_BRAIN` points.
   something he was told before.
 - With writes on he saves what is worth keeping without being asked, and
   anything you ask him to remember. Never passwords, codes or keys.
+
+If the folder cannot be created or written (an offline OneDrive, a read-only
+Documents), the bridge says so at startup and runs without saving rather than
+refusing to start.
 
 Obsidian is not needed; it is a pleasant way to read and correct what he knows.
 Open the folder with **Open folder as vault**. Edits you make there are known
@@ -439,7 +444,8 @@ not forward it.
 
 `npm test` runs the bridge's tests with Node's built-in runner. They cover the
 network binding, the tool policy, the MCP server allowlist, the permanent memory
-(`test/brain.test.mjs`) and the WSL browser relay, which runs only under WSL. The network and allowlist tests start the
+(`test/brain.test.mjs`), the log redaction (`test/redact.test.mjs`) and the
+WSL browser relay, which runs only under WSL. The network and allowlist tests start the
 bridge on a random loopback port, and none of the tests opens an agent session.
 
 ---
@@ -470,7 +476,12 @@ The bridge's defences live in `bridge/server.mjs` and `bridge/policy.mjs`:
 - Every `.env` file is git-ignored except `.env.example`, so keys cannot be
   committed by accident.
 - The live log streams only to the WebSocket's allowed origins. It contains what
-  you said and what JARVIS did, and stays on your machine.
+  you said and what JARVIS did, and stays on your machine. Credentials in a
+  logged line — bearer tokens, API keys, passwords, logins in URLs — are
+  replaced with `[redacted]` before it reaches the terminal or the page
+  (`bridge/redact.mjs`).
+- `npm start -- --read-only` stays read-only even when the shell already
+  exports `JARVIS_ALLOW_WRITES=1`.
 
 ---
 

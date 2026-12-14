@@ -105,7 +105,9 @@ process.on('SIGTERM', () => shutdown(0))
  * without widening what the bridge trusts by default.
  */
 const port = process.env.PORT
-const bridgeEnv = writes ? { JARVIS_ALLOW_WRITES: '1' } : {}
+// Set either way: --read-only must also beat a JARVIS_ALLOW_WRITES=1 that the
+// shell already exports, or the flag would promise a safety it does not give.
+const bridgeEnv = { JARVIS_ALLOW_WRITES: writes ? '1' : '0' }
 if (port) {
   bridgeEnv.JARVIS_ALLOWED_ORIGINS = `http://localhost:${port},http://127.0.0.1:${port}`
   console.log(`  serving the face on port ${port}; the bridge will accept it.\n`)
