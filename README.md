@@ -336,6 +336,7 @@ Everything is optional in bridge mode. Frontend settings live in `.env.local`
 | `JARVIS_DEBUG` | off | `1` logs every raw agent message to the bridge terminal, on top of the live log |
 | `JARVIS_VOICE_ID` | none | ElevenLabs voice id |
 | `ELEVENLABS_API_KEY` | none | Optional; enables the ElevenLabs voice + Scribe |
+| `JARVIS_ELEVENLABS` | on | `0` ignores the key for voice and hearing and leaves out the `elevenlabs` tool server, e.g. when the credit has run out |
 | `JARVIS_TTS` | automatic | `elevenlabs` or `browser` to keep the local Piper voice out |
 | `JARVIS_PIPER_DIR` | `~/.jarvis/piper` | Where Piper's `venv/` and `voices/` are |
 | `JARVIS_PIPER_PYTHON` | `venv` in that folder | The Python that has `piper-tts` installed |

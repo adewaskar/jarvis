@@ -424,7 +424,14 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    * Order is preserved because the drain is single-flight, which matters —
    * "London" arriving before "what's the weather in" is worse than either.
    */
-  const pendingAudio: Blob[] = []
+  /**
+   * Each segment carries what he was saying while it was being recorded.
+   * Transcription takes a second or more, so by the time the words come back
+   * his sentence — and its echo tail — has often expired, and checking against
+   * `speakingNow()` alone let his own voice through as a command.
+   */
+  const pendingAudio: { blob: Blob; heardOver: string }[] = []
+  let segmentHeardOver = ''
   let draining = false
   /** Set by stop(): nothing captured or transcribed after it may reach the app. */
   let cloudStopped = false
@@ -451,7 +458,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
    * transcript arriving — and the transcript belongs to the mode the user is in
    * now, not the one they interrupted.
    */
-  const transcribe = async (blob: Blob) => {
+  const transcribe = async ({ blob, heardOver }: { blob: Blob; heardOver: string }) => {
     if (cloudStopped || h.mode() === 'deaf') return
     const t0 = performance.now()
     try {
@@ -488,7 +495,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
 
       // His own voice, come back through the microphone. The raised guard
       // threshold stops most of it at the door; this catches the rest.
-      if (isEcho(said, speakingNow())) {
+      if (isEcho(said, `${heardOver} ${speakingNow()}`.trim())) {
         drop('echo of his own voice')
         return
       }
@@ -534,6 +541,7 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
 
   vad = await startVad({
     onStart: () => {
+      segmentHeardOver = speakingNow()
       const mode = h.mode()
       diag.mode = mode
       diag.sessions++
@@ -555,7 +563,8 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
     },
     onEnd: (blob) => {
       if (cloudStopped) return
-      pendingAudio.push(blob)
+      pendingAudio.push({ blob, heardOver: `${segmentHeardOver} ${speakingNow()}`.trim() })
+      segmentHeardOver = ''
       void drain()
     },
     onLevel: (v) => {

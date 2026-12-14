@@ -307,7 +307,19 @@ function allowedServers(all, list) {
   return Object.fromEntries(Object.entries(all).filter(([name]) => wanted.has(name)))
 }
 
-const MCP_SERVERS = allowedServers(configuredServers(), process.env.JARVIS_MCP_SERVERS)
+/**
+ * JARVIS_ELEVENLABS=0 switches ElevenLabs off without removing the key: the
+ * bridge ignores it for hearing and speaking, and the agent does not get the
+ * elevenlabs tool server either. For when the credit has run out and every
+ * call would only be refused.
+ */
+const ELEVENLABS_OFF = process.env.JARVIS_ELEVENLABS === '0'
+
+const MCP_SERVERS = Object.fromEntries(
+  Object.entries(allowedServers(configuredServers(), process.env.JARVIS_MCP_SERVERS)).filter(
+    ([name]) => !(ELEVENLABS_OFF && name === 'elevenlabs'),
+  ),
+)
 
 /**
  * Account connectors — the mail, drive, calendar and other integrations
@@ -587,6 +599,7 @@ const SYSTEM_PROMPT = [
  * never sees it: it POSTs text to /tts here and gets audio back.
  */
 function elevenKey() {
+  if (ELEVENLABS_OFF) return null
   if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY
   try {
     const cfg = JSON.parse(
@@ -1276,6 +1289,7 @@ if (brainState.writable) {
   )
 }
 if (SELF_EDIT) console.log(`[jarvis] may edit its own code in ${REPO}`)
+if (ELEVENLABS_OFF) console.log('[jarvis] ElevenLabs off (JARVIS_ELEVENLABS=0) — the key is kept, nothing uses it')
 if (piper) {
   // Warmed now, so the first sentence does not wait for the voices to load.
   piper.ready().then((ok) =>
