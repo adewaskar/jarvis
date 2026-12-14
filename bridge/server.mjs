@@ -34,7 +34,9 @@ import {
   decideTool as decidePolicy,
   fetchTargetProblem,
   fileRoots,
+  pathProblem,
 } from './policy.mjs'
+import { fileURLToPath } from 'node:url'
 
 const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
 
@@ -539,12 +541,32 @@ const PROMPT_TOOLS = `Using tools:
 - If a tool fails or isn't connected, one plain sentence saying so.
 - If you don't know, say you don't know.`
 
+/**
+ * JARVIS's own source, when JARVIS_FILE_ROOTS lets him at it. Told to him
+ * only then: knowing where his code lives is no use if he may not touch it.
+ */
+const REPO = resolvePath(fileURLToPath(new URL('..', import.meta.url)))
+const SELF_EDIT =
+  ALLOW_WRITES && pathProblem(join(REPO, 'package.json'), { cwd: REPO, roots: TOOL_ROOTS }) === null
+const PROMPT_SELF = SELF_EDIT
+  ? `Your own code:
+- Your source code is at ${REPO}, and you may change it when the user asks:
+  the interface in src/, the bridge (your brain, this process) in bridge/.
+- Read before you change anything, keep changes small, and say in one plain
+  sentence what you changed. Never touch .env files or anything holding keys.
+- Interface changes appear on their own. Bridge changes only take effect after
+  a restart: say so, and do not restart yourself unless asked.
+
+`
+  : ''
+
 const SYSTEM_PROMPT = [
   PROMPT_CORE,
   PROMPT_BLADES,
   DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
+  PROMPT_SELF,
   PROMPT_TOOLS,
 ].join('')
 
@@ -1190,6 +1212,7 @@ if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
 })
 
 console.log(`[jarvis] memory in ${BRAIN}`)
+if (SELF_EDIT) console.log(`[jarvis] may edit its own code in ${REPO}`)
 console.log(
   '[jarvis] accepting local dev origins' +
     (EXTRA_ORIGINS.size ? ` plus ${[...EXTRA_ORIGINS].join(', ')}` : '') +
