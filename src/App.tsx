@@ -4,6 +4,7 @@ import { Hud } from './ui/Hud'
 import { Boot } from './ui/Boot'
 import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
+import { TextInput } from './ui/TextInput'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
 import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
@@ -306,6 +307,14 @@ export default function App() {
     }
 
     void respond(said)
+  }
+
+  const submitText = (text: string) => {
+    const phase = store.getState().phase
+    if (phase === 'offline' || phase === 'boot') return
+    store.getState().setError(null)
+    onSpeechStart()
+    void respond(text)
   }
 
   const onPartial = (text: string) => {
@@ -703,6 +712,7 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
+      <TextInput onSubmit={submitText} />
       <Ignition onStart={() => void powerOn()} />
     </>
   )
