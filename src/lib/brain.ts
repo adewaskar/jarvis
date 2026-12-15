@@ -129,3 +129,25 @@ export function watchConnection(
 export function connectedLabels(): string[] {
   return usingBridge ? bridge.bridgeServers() : direct.connectedLabels()
 }
+
+export type { ChipId } from './bridge'
+
+/** The AI chip (JARVIS / FRIDAY / ULTRON) in use. Bridge-only: on the direct
+ *  path there is no server-side persona to swap. */
+export function getChip(): bridge.ChipId {
+  return bridge.getChip()
+}
+
+/** Swap chips: stores the choice and redials, which starts a fresh session. */
+export function setChip(id: bridge.ChipId): void {
+  if (usingBridge) bridge.setChip(id)
+}
+
+export function watchChip(fn: (chip: bridge.ChipId) => void): void {
+  if (usingBridge) bridge.watchChip(fn)
+}
+
+/** Proactive notes volunteered by the bridge, outside any turn. */
+export function watchNudge(fn: (text: string) => void): void {
+  if (usingBridge) bridge.watchNudge(fn)
+}

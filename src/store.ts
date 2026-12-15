@@ -221,6 +221,10 @@ type State = {
   turns: Turn[]
   activeTool: string | null
   error: string | null
+  /** The AI chip picker (AI MODELLERİ) is showing. */
+  chipsOpen: boolean
+  /** Active chip id, mirrored from bridge storage for the UI. */
+  chip: string
   connected: string[]
   /** Name of the speech-synthesis voice in use, shown in the HUD. */
   voice: string
@@ -259,6 +263,9 @@ type State = {
   setCaption: (c: string) => void
   setActiveTool: (t: string | null) => void
   setError: (e: string | null) => void
+  openChips: () => void
+  closeChips: () => void
+  setChipId: (id: string) => void
   setConnected: (c: string[]) => void
   pushTurn: (t: Turn) => void
   appendToLastTurn: (text: string) => void
@@ -279,6 +286,14 @@ export const useStore = create<State>((set) => ({
   turns: [],
   activeTool: null,
   error: null,
+  chipsOpen: false,
+  chip: (() => {
+    try {
+      return localStorage.getItem('necmi.chip') || 'jarvis'
+    } catch {
+      return 'jarvis'
+    }
+  })(),
   connected: [],
   voice: '',
   gestures: false,
@@ -353,6 +368,9 @@ export const useStore = create<State>((set) => ({
   setCaption: (caption) => set({ caption }),
   setActiveTool: (activeTool) => set({ activeTool }),
   setError: (error) => set({ error }),
+  openChips: () => set({ chipsOpen: true }),
+  closeChips: () => set({ chipsOpen: false }),
+  setChipId: (chip) => set({ chip }),
   setConnected: (connected) => set({ connected }),
   pushTurn: (turn) => set((s) => ({ turns: [...s.turns.slice(-40), turn] })),
   appendToLastTurn: (text) =>

@@ -137,7 +137,7 @@ export function decideTool(name, allowWrites = false) {
     // without them JARVIS has no display at all. They also have to be named
     // here rather than left to the verb rules below, which read `ui_theme` as
     // a write and would hold the whole surface back behind allowWrites.
-    if (server === 'jarvis' || server === 'jarvis_ui') return true
+    if (server === 'jarvis' || server === 'jarvis_ui' || server === 'jarvis_desk') return true
 
     // Necmi's own tools are narrow by construction: no shell, no file paths,
     // and anything sent to another person is confirmed in necmi.mjs.

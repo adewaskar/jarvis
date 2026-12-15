@@ -167,6 +167,63 @@ export function isConnected(): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// AI chips
+// ---------------------------------------------------------------------------
+
+export type ChipId = 'jarvis' | 'friday' | 'ultron'
+const CHIP_IDS: readonly ChipId[] = ['jarvis', 'friday', 'ultron']
+const CHIP_KEY = 'necmi.chip'
+
+export function getChip(): ChipId {
+  try {
+    const v = localStorage.getItem(CHIP_KEY)
+    if (v && (CHIP_IDS as readonly string[]).includes(v)) return v as ChipId
+  } catch {
+    /* storage unavailable */
+  }
+  return 'jarvis'
+}
+
+/** Set while we redial on purpose for a chip switch, so neither the drop nor
+ *  the re-open is reported as a lost/reconnected connection. */
+let deliberateClose = false
+
+let onNudge: ((text: string) => void) | null = null
+/** Proactive notes the bridge volunteers ("Sistem notu"), outside any turn. */
+export function watchNudge(fn: (text: string) => void) {
+  onNudge = fn
+}
+
+let onChipChange: ((chip: ChipId) => void) | null = null
+export function watchChip(fn: (chip: ChipId) => void) {
+  onChipChange = fn
+}
+
+/** Switch chip: store it and redial. The session on the bridge is per socket,
+ *  so the conversation context resets. */
+export function setChip(id: ChipId): void {
+  if (!(CHIP_IDS as readonly string[]).includes(id)) return
+  if (id === getChip()) return
+  try {
+    localStorage.setItem(CHIP_KEY, id)
+  } catch {
+    /* storage unavailable */
+  }
+  onChipChange?.(id)
+  if (pending) cancel()
+  clearTimeout(reconnectTimer)
+  attempt = 0
+  const old = socket
+  deliberateClose = true
+  if (old) {
+    socket = null
+    old.close()
+  }
+  connecting = null
+  void connect().catch(() => {})
+}
+
+// ---------------------------------------------------------------------------
 // Connection
 // ---------------------------------------------------------------------------
 
@@ -251,6 +308,8 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'nudge' && msg.text) {
+      onNudge?.(msg.text)
     } else if (msg.type === 'necmi' && msg.state) {
       onNecmi?.(msg.state)
     } else if (msg.type === 'gemini' && msg.text) {
@@ -276,7 +335,7 @@ function connect(): Promise<WebSocket> {
   firstReady = deferred()
 
   connecting = new Promise<WebSocket>((resolve, reject) => {
-    const ws = new WebSocket(BRIDGE_WS_URL)
+    const ws = new WebSocket(`${BRIDGE_WS_URL}${BRIDGE_WS_URL.includes("?") ? "&" : "?"}chip=${getChip()}`)
     let settled = false
 
     /**
@@ -304,7 +363,8 @@ function connect(): Promise<WebSocket> {
       attempt = 0
       dispatch(ws)
       settle(null)
-      onConnection?.(everConnected ? 'reconnected' : 'open')
+      if (deliberateClose) deliberateClose = false
+      else onConnection?.(everConnected ? 'reconnected' : 'open')
       everConnected = true
     }
     ws.onerror = () => {

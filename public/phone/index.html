@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<title>Necmi</title>
+<link rel="stylesheet" href="/phone.css">
+</head>
+<body data-state="connecting">
+<header><b id="name">NECMİ</b><span id="link" data-kind="wait"><i></i><em id="link-text">BAĞLANIYOR</em></span></header>
+<main>
+  <div id="orb"><i class="r2"></i><i class="r1"></i><i class="core"></i></div>
+  <div id="state">BAĞLANIYOR</div>
+  <div id="subs" aria-live="polite"></div>
+</main>
+<footer>
+  <form id="form" autocomplete="off">
+    <input id="text" placeholder="Yaz…" enterkeyhint="send" spellcheck="false">
+    <button id="send" aria-label="Gönder">›</button>
+  </form>
+  <div id="row">
+    <button id="mic" type="button">BASILI TUT, KONUŞ</button>
+    <button id="stop" type="button">DURDUR</button>
+  </div>
+</footer>
+<script src="/phone.js"></script>
+</body>
+</html>

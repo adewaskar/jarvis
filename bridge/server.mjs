@@ -23,6 +23,9 @@ import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, necmiState, nowLine, readableFolder, watchReminders } from './necmi.mjs'
 import { loadAgents, syncSkills } from './skills.mjs'
+import { deskServer, deskMemory, startScheduler } from './desk.mjs'
+import { APP_RULES, normaliseChip, personaCore } from './personas.mjs'
+import { startPhone } from './phone.mjs'
 import { handleHomeFrame } from './home.mjs'
 import { startWhisper, stopWhisper, transcribe, whisperReady, whisperStarting } from './whisper.mjs'
 import { geminiMode, geminiSession, handleGeminiFrame, route } from './gemini.mjs'
@@ -517,6 +520,25 @@ const SYSTEM_PROMPT = [
   NECMI_PROMPT,
   `\n\nFINAL RULE. Reply only in natural Turkish, and write everything you put on screen in Turkish. Your name is Necmi. Address the user as "efendim".\n`,
 ].join('')
+
+const SYSTEM_PROMPT_TOOLS = [
+  PROMPT_BLADES,
+  DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
+  DISABLED.has('camera') ? '' : PROMPT_EYES,
+  PROMPT_TOOLS,
+].join('')
+
+const DESK_ACTIONS = process.env.JARVIS_DESK_ACTIONS === '1' || ALLOW_WRITES
+
+/** Persona per chip; jarvis keeps Necmi's own prompt. Saved memory rides along. */
+function buildPrompt(chip) {
+  const persona = personaCore(chip)
+  const memory = deskMemory()
+  const known = memory.length
+    ? '\n\nKullanıcı hakkında bildiklerin:\n- ' + memory.join('\n- ')
+    : ''
+  return (persona ? persona + '\n\n' + SYSTEM_PROMPT_TOOLS : SYSTEM_PROMPT) + '\n\n' + APP_RULES + known
+}
 
 /**
  * ElevenLabs credentials, borrowed from the MCP server config.
@@ -1123,6 +1145,13 @@ server.on('error', (err) => {
 })
 await new Promise((resolve) => server.listen(PORT, HOST, resolve))
 
+// Proactive notes (reminders, timers, events, water/break) go to every open client.
+const nudgeClients = new Set()
+startScheduler((text) => {
+  for (const send of nudgeClients) send({ type: 'nudge', text })
+})
+void startPhone({ bridgeUrl: `ws://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`, log: console.log })
+
 void startWhisper().catch((err) => console.error('[necmi] whisper:', err?.message ?? err))
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
@@ -1192,7 +1221,8 @@ const API_FAILURES = {
   rate_limit: 'Claude kotası doldu. Bir süre sonra yeniden deneyin.',
 }
 
-wss.on('connection', (socket) => {
+wss.on('connection', (socket, req) => {
+  const chip = normaliseChip(new URL(req?.url ?? '/', 'http://x').searchParams.get('chip'))
   console.log('[jarvis] client connected')
 
   // Answer the HUD straight away rather than making it wait for the agent's
@@ -1225,6 +1255,7 @@ wss.on('connection', (socket) => {
   const send = (msg) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
   }
+  nudgeClients.add(send)
 
   /**
    * Which question the agent is currently answering.
@@ -1390,12 +1421,17 @@ wss.on('connection', (socket) => {
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
         necmi: necmi.server,
+        jarvis_desk: deskServer({
+          emitBlade: (blade) => send({ type: 'blade', blade }),
+          emitUi: (op, args) => send({ type: 'ui', op, args }),
+          actions: DESK_ACTIONS,
+        }),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT + necmiContext(),
+      systemPrompt: buildPrompt(chip) + necmiContext(),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1691,6 +1727,7 @@ wss.on('connection', (socket) => {
 
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
+    nudgeClients.delete(send)
     closed = true
     gemini.cancel()
     stopReminders()

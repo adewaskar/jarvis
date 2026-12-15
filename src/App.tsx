@@ -25,10 +25,13 @@ import {
   watchCapture,
   watchUi,
   watchConnection,
+  watchChip,
+  watchNudge,
   connectedLabels,
   usingBridge,
   type Msg,
 } from './lib/brain'
+import { Chips } from './ui/Chips'
 import { startAnalyser, micLevel, resetMic } from './lib/audio'
 import { sendFrame, watchReminders } from './lib/bridge'
 import { CommandBar } from './ui/CommandBar'
@@ -132,7 +135,7 @@ export default function App() {
 
   // -- one turn -------------------------------------------------------------
 
-  const respond = async (said: string): Promise<void> => {
+  const respond = async (said: string, hidden = false): Promise<void> => {
     const mine = ++turn.current
     const stale = () => mine !== turn.current
 
@@ -143,7 +146,7 @@ export default function App() {
     s.clearPanels()
     s.clearBlades()
     s.setCaption('')
-    s.pushTurn({ id: newId(), role: 'user', text: said })
+    if (!hidden) s.pushTurn({ id: newId(), role: 'user', text: said })
     s.setPhase('thinking')
 
     const spk = createSpeaker()
@@ -518,6 +521,9 @@ export default function App() {
         case 'effect':
           s.fireEffect(a.kind)
           break
+        case 'chips':
+          s.openChips()
+          break
         case 'reset':
           s.resetUi()
           break
@@ -539,6 +545,24 @@ export default function App() {
           .getState()
           .setError('Yeniden bağlandı. Önceki konuşma hatırlanmıyor.')
       }
+    })
+    // Chip switches redial on purpose; the bridge session (and its memory)
+    // starts over, so say so in the transcript instead of the error banner.
+    watchChip((id) => {
+      const st = store.getState()
+      st.setChipId(id)
+      st.pushTurn({
+        id: newId(),
+        role: 'jarvis',
+        text: `[${id === 'jarvis' ? 'NECMİ' : id.toUpperCase()} takıldı — konuşma bağlamı sıfırlandı]`,
+      })
+    })
+    // Proactive notes: only when idle, never in the middle of a turn. The note
+    // goes to the model as a hidden system message, not as a user turn.
+    watchNudge((text) => {
+      const p = store.getState().phase
+      if (p !== 'dormant' && p !== 'listening') return
+      void respond(`(Sistem notu: ${text})`, true)
     })
     watchReminders((id, text) => reminders.current.set(id, text))
     const warming = warm().catch((err: Error) => s.setError(err.message))
@@ -806,6 +830,7 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
+      <Chips />
       <CommandBar onSubmit={onTyped} />
       <Home onSubmit={onTyped} />
       <Settings />

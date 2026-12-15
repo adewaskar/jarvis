@@ -11,6 +11,8 @@ $log = Join-Path $env:TEMP 'necmi-server.log'
 $env:JARVIS_MCP_SERVERS = 'none'
 # Keep Necmi out of the logged-in Chrome.
 $env:JARVIS_DISABLE = 'browser'
+# Desk actions (open/close apps, media, files, WhatsApp). Phone access stays off unless JARVIS_PHONE=1.
+$env:JARVIS_DESK_ACTIONS = '1'
 foreach ($name in 'JARVIS_ALLOW_WRITES', 'JARVIS_FILE_ROOTS', 'PORT') {
   Remove-Item "Env:$name" -ErrorAction SilentlyContinue
 }

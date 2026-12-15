@@ -159,6 +159,8 @@ export function Hud() {
   const gestures = useStore((s) => s.gestures)
   const looking = useStore((s) => s.looking)
   const ui = useStore((s) => s.ui)
+  const openChips = useStore((s) => s.openChips)
+  const chip = useStore((s) => s.chip)
 
   // accentFor folds JARVIS's overrides in over the phase colour, so one
   // variable on the root carries a theme change into every .hud-* rule without
@@ -186,6 +188,10 @@ export function Hud() {
       <Corner at="tr" />
       <Corner at="bl" />
       <Corner at="br" />
+
+      <button className="chip-btn" onClick={openChips} title="AI MODELLERİ">
+        ÇİP · {chip === 'jarvis' ? 'NECMİ' : chip.toUpperCase()}
+      </button>
 
       <header className="hud-top">
         {ui.chrome.brand && (

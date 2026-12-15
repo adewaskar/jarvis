@@ -2008,3 +2008,101 @@ kbd {
   transform: scaleX(-1);
   background: #000;
 }
+
+/* ---- AI chips (AI MODELLERİ) ---- */
+.chip-btn {
+  position: absolute;
+  top: 14px;
+  right: 92px;
+  pointer-events: auto;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.chip-btn:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.chips-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 8, 10, 0.72);
+  backdrop-filter: blur(6px);
+}
+.chips-box {
+  width: min(760px, 92vw);
+  padding: 22px 24px;
+  border: 1px solid color-mix(in srgb, var(--interface, #00e5ff) 45%, transparent);
+  background: rgba(2, 10, 12, 0.88);
+  box-shadow: 0 0 40px color-mix(in srgb, var(--interface, #00e5ff) 20%, transparent);
+  color: var(--interface, #00e5ff);
+}
+.chips-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 18px;
+}
+.chips-title {
+  letter-spacing: 0.35em;
+  font-size: 14px;
+}
+.chips-x {
+  font: inherit;
+  font-size: 20px;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.chips-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+}
+.chip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 14px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: rgba(0, 229, 255, 0.04);
+  border: 1px solid color-mix(in srgb, var(--interface, #00e5ff) 30%, transparent);
+  cursor: pointer;
+}
+.chip-card:hover {
+  background: rgba(0, 229, 255, 0.1);
+}
+.chip-card.on {
+  border-color: var(--interface, #00e5ff);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--interface, #00e5ff) 25%, transparent);
+}
+.chip-name {
+  font-size: 20px;
+  letter-spacing: 0.25em;
+}
+.chip-tag {
+  font-size: 12px;
+  opacity: 0.7;
+  line-height: 1.4;
+}
+.chip-state {
+  font-size: 10px;
+  letter-spacing: 0.25em;
+  opacity: 0.9;
+}
+.chips-note {
+  margin-top: 16px;
+  font-size: 11px;
+  opacity: 0.55;
+}
