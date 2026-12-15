@@ -42,3 +42,17 @@ test('leaves ordinary lines alone', () => {
     assert.equal(redact(line), line)
   }
 })
+
+test('hides every cookie, not just the first pair', () => {
+  const line = redact('curl -H "Cookie: session=alpha123; refresh=beta456" https://x.com')
+  assert.ok(!line.includes('alpha123') && !line.includes('beta456'), line)
+  assert.match(line, /https:\/\/x\.com/)
+})
+
+test('hides headers and secrets serialised as JSON or quoted', () => {
+  leaks('{"headers":{"Authorization":"Basic opaque12345"}}', 'opaque12345')
+  leaks('{"headers":{"x-api-key":"k9k9k9"}}', 'k9k9k9')
+  leaks('API_KEY="abc def ghi"', 'def ghi')
+  leaks("SECRET='two words'", 'two words')
+  leaks('password=abc', 'abc')
+})

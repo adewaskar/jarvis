@@ -130,7 +130,8 @@ model needs a recent Claude Code CLI; the Agent SDK pinned in `package.json`
 **Staying responsive.** A question whose model request hangs would otherwise
 leave every later question queued behind it for ever. The bridge watches each
 turn: no sign of progress for 100 seconds (10 minutes while a tool is running)
-and the session is replaced, with a spoken note to ask again. After 15 minutes
+and the session is replaced. The page shows the bridge's error and plays the
+error sound; it does not speak, so ask again. After 15 minutes
 of quiet (`JARVIS_IDLE_RESET_MIN`) the next question also starts a fresh
 session; the conversation is forgotten, the [memory](#permanent-memory) is not.
 One question may take up to 80 model calls (`JARVIS_MAX_TURNS`) — browser tasks
@@ -155,8 +156,10 @@ The loop is designed so that nothing silently dies and barge-in feels natural.
   the browser voice, and if the OS voice itself is broken it latches over to the
   cloud voice.
 - **When ElevenLabs refuses the key** — out of credit reports as `401 Invalid API
-  key` — the page switches live to the browser recogniser and voice instead of
-  going deaf, and `/health` stops offering ElevenLabs until the bridge restarts.
+  key` — the page switches live to the browser recogniser instead of going
+  deaf. Speech stays on the local Piper voice when it is installed, and falls
+  back to the browser voice when it is not. `/health` stops offering ElevenLabs
+  until the bridge restarts.
 - **Language.** JARVIS answers in the language you speak to him (Flemish when
   it is Dutch). The browser recogniser listens in the browser's language
   (`VITE_SPEECH_LANG` to override), and the browser voice picks a female voice
@@ -181,12 +184,15 @@ them lives in a folder of Markdown notes, laid out as an **Obsidian vault**:
 Documents there), or wherever `JARVIS_BRAIN` points.
 
 - `Profile.md` holds what matters most about you and is read at the start of
-  **every** session.
+  **every** session — its first 8,000 characters, so keep it short; anything
+  past that is not known unless he opens the file.
 - Other notes cover one subject each — a person, a project, a recurring task —
   linked with `[[Note name]]`. JARVIS searches them when a question might touch
   something he was told before.
 - With writes on he saves what is worth keeping without being asked, and
-  anything you ask him to remember. Never passwords, codes or keys.
+  anything you ask him to remember. He is told never to save passwords, codes
+  or keys, but that is an instruction, not a check on what the notes contain —
+  so do not give him credentials to remember.
 
 If the folder cannot be created or written (an offline OneDrive, a read-only
 Documents), the bridge says so at startup and runs without saving rather than
@@ -328,7 +334,9 @@ search), each result as ✓ or ✗, and each answer with its time and cost — n
 the page's own errors, phase changes and mute state. It opens with the bridge's
 last 200 lines, so the story behind an error on screen is already there. Every
 bridge log line in the terminal carries a timestamp too. What you said is in
-this log; it stays on your machine.
+this log. It stays on the bridge machine by default, and reaches another
+machine only when you open the bridge to it: a non-loopback `JARVIS_BRIDGE_HOST`
+together with that machine's origin in `JARVIS_ALLOWED_ORIGINS`.
 
 ---
 
@@ -428,7 +436,17 @@ uv pip install --python ~/.jarvis/piper/venv piper-tts
   nl_BE-nathalie-medium en_GB-jenny_dioco-medium --data-dir ~/.jarvis/piper/voices
 ```
 
-On Windows the Python is `venv\Scripts\python.exe`. Restart the bridge; it
+In PowerShell on Windows the Python is `venv\Scripts\python.exe`, and a line
+continues with a backtick rather than a backslash:
+
+```powershell
+uv venv --python 3.12 ~/.jarvis/piper/venv
+uv pip install --python ~/.jarvis/piper/venv piper-tts
+~/.jarvis/piper/venv/Scripts/python.exe -m piper.download_voices `
+  nl_BE-nathalie-medium en_GB-jenny_dioco-medium --data-dir ~/.jarvis/piper/voices
+```
+
+Restart the bridge; it
 prints `local voice (Piper) ready: nl, en`. The voice server is a short script
 (`bridge/piper_server.py`) the bridge starts and stops itself, on 127.0.0.1
 only. A language with no voice installed is spoken by ElevenLabs or the
@@ -555,7 +573,10 @@ The bridge's defences live in `bridge/server.mjs` and `bridge/policy.mjs`:
 - Every `.env` file is git-ignored except `.env.example`, so keys cannot be
   committed by accident.
 - The live log streams only to the WebSocket's allowed origins. It contains what
-  you said and what JARVIS did, and stays on your machine. Credentials in a
+  you said and what JARVIS did, and stays on the bridge machine by default. It
+  reaches another machine only when you open the bridge to it: a non-loopback
+  `JARVIS_BRIDGE_HOST` together with that machine's origin in
+  `JARVIS_ALLOWED_ORIGINS`. Credentials in a
   logged line — bearer tokens, API keys, passwords, logins in URLs — are
   replaced with `[redacted]` before it reaches the terminal or the page
   (`bridge/redact.mjs`).

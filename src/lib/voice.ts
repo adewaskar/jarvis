@@ -81,8 +81,24 @@ const WAKE_DEBOUNCE = 1500
  * used to be silently discarded, so the wake word "just didn't work" with no
  * indication why. Better a rare false wake than a name that does not answer.
  */
-const WAKE =
-  /\b(?:hey|hi|ok|okay|yo)?\s*(?:jarvis|jarvys|jervis|jarvis's|travis|jarviss|java's|jarv)\b(?!'s)/i
+/**
+ * The name, as a sound rather than a spelling.
+ *
+ * A Dutch recogniser has no "Jarvis" in its vocabulary at all, so it spells
+ * what it hears: Jaarvis, Javis, Harvis, Charvis, Sjarvis, Jarves, Jarfis, or
+ * splits it into "jaar vis". A fixed list of English mishearings missed every
+ * one of those, and the wake word "sometimes" did not answer. So match the
+ * shape — a J-ish onset, an a/e vowel, an r, a v/f/w, a vowel, an s — and keep
+ * the handful of English oddities that do not fit it. The split form needs its
+ * r, so "ja, vis" does not wake him.
+ */
+const NAME =
+  "(?:(?:j|g|h|ch|sj|dj|tsj|y)[ae]+(?:r\\s?|r?)[vfw][iyeuo]+[sz]+|travis|java's|jarv)"
+
+const WAKE = new RegExp(
+  `(?:^|[^\\p{L}])(?:hey|hi|hé|hee|ok|okay|yo)?\\s*${NAME}(?![\\p{L}'])`,
+  'iu',
+)
 
 /** Everything after the wake phrase, which is usually the actual command. */
 function afterWake(text: string): string {
@@ -270,8 +286,10 @@ const norm = (s: string) =>
  * he happens to be saying. Suppressing "stop" because he just said "stop"
  * would be the single most infuriating failure this file could have.
  */
-const OVERRIDE =
-  /\b(stop|wait|jarvis|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no|wacht|genoeg|stil|zwijg|laat maar|hou op|nee)\b/i
+const OVERRIDE = new RegExp(
+  `\\b(stop|wait|${NAME}|cancel|enough|quiet|hold on|shut up|never ?mind|forget it|no|wacht|genoeg|stil|zwijg|laat maar|hou op|nee)\\b`,
+  'i',
+)
 
 /**
  * Words too common to be evidence of anything.
@@ -406,9 +424,12 @@ export async function startVoice(h: VoiceHandlers): Promise<Voice> {
   return caps().stt ? startElevenVoice(h) : startBrowserVoice(h)
 }
 
+/** When he last woke, by any route. Shared so two detectors hearing the same
+ *  "Jarvis" wake him once, not twice. */
+let lastWake = 0
+
 /** VAD + ElevenLabs Scribe. */
 async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
-  let lastWake = 0
   let vad: Vad | null = null
 
   /**
@@ -468,6 +489,9 @@ async function startElevenVoice(h: VoiceHandlers): Promise<Voice> {
         body: blob,
       })
       diag.idleMs = Math.round(performance.now() - t0)
+      // Muted while the request was out: whatever came back, refusal included,
+      // belongs to a loop that is over and must not start another recogniser.
+      if (cloudStopped) return
       if (res.status === 401 || res.status === 402) {
         diag.lastError = `stt ${res.status}`
         pendingAudio.length = 0
@@ -652,8 +676,19 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
    */
   let lastWords: number[] = []
   let taken: number[] = []
+  /**
+   * Result indices that carried a bare "Jarvis" which already woke him. When
+   * the same result then grows into "Jarvis what time is it", the name has been
+   * sliced off as taken — and without this the rest would hit the speaking
+   * guard as if it were his own greeting coming back, and be thrown away.
+   */
+  let authorized = new Set<number>()
+  /** True while the words being assembled continue an authorized result. */
+  let continuing = false
+  let authorizedAt = 0
+  /** Long enough for a sentence after the name; not long enough to outlive it. */
+  const AUTHORIZED_MS = 10000
   const words = (t: string) => t.trim().split(/\s+/).filter(Boolean)
-  let lastWake = 0
   let lastAlive = Date.now()
   let silenceTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -689,13 +724,16 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     const text = `${settled} ${interim}`.replace(/\s+/g, ' ').trim()
     const mode = h.mode()
     taken = lastWords.slice()
+    const wasContinuing = continuing
+    authorized = new Set()
+    continuing = false
     reset()
     if (!text || mode === 'deaf') return
-    if (speakingNow() && !OVERRIDE.test(text)) {
+    if (speakingNow() && !wasContinuing && !OVERRIDE.test(text)) {
       drop('heard while he was speaking')
       return
     }
-    if (isEcho(text, speakingNow())) {
+    if (!wasContinuing && isEcho(text, speakingNow())) {
       drop('echo of his own voice')
       return
     }
@@ -746,6 +784,16 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       if (e.results[i].isFinal) fresh += chunk
       else interim += chunk
     }
+    // Chrome may drop interim results and reuse their indices. Offsets for
+    // results that no longer exist would eat the first words of new ones.
+    if (taken.length > e.results.length) taken.length = e.results.length
+    if (Date.now() - authorizedAt > AUTHORIZED_MS) authorized.clear()
+    for (const i of authorized) if (i >= e.results.length) authorized.delete(i)
+    if (
+      [...authorized].some((i) => i >= e.resultIndex && (lastWords[i] ?? 0) > (taken[i] ?? 0))
+    ) {
+      continuing = true
+    }
     const heard = `${settled}${fresh} ${interim}`.replace(/\s+/g, ' ').trim()
     if (!heard) return
     // This engine hears the speakers with nothing cancelling them, and the
@@ -754,12 +802,12 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     // unrelated Dutch, and he answers himself. So while he is talking, and for
     // the echo tail after, only an override word ("stop", "wacht", his name)
     // gets through. Space still interrupts him by hand.
-    if (speakingNow() && !OVERRIDE.test(`${fresh} ${interim}`)) {
+    if (speakingNow() && !continuing && !OVERRIDE.test(`${fresh} ${interim}`)) {
       interim = ''
       diag.selfGuarded++
       return
     }
-    if (isEcho(`${fresh} ${interim}`, speakingNow())) {
+    if (!continuing && isEcho(`${fresh} ${interim}`, speakingNow())) {
       interim = ''
       return
     }
@@ -780,6 +828,8 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
         // His bare name wakes him at once. Its late final must not arrive
         // afterwards as a second question; words added after it still count.
         taken = lastWords.slice()
+        for (let i = e.resultIndex; i < lastWords.length; i++) authorized.add(i)
+        authorizedAt = Date.now()
         reset()
         h.onWake(trailing)
       } else if (settled.length > 400) {
@@ -795,7 +845,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
       if (mode === 'guard') {
         // An override word cuts through everything below it — "stop" has to
         // work on the first syllable or it is not a stop button.
-        if (!OVERRIDE.test(full)) {
+        if (!continuing && !OVERRIDE.test(full)) {
           // His own first syllable, same as the premium path. This engine has
           // no energy gate, so without the clock the only defence is the word
           // count below, and a single clear word is exactly what leaks first.
@@ -836,6 +886,8 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     // A new recogniser numbers its results from zero again.
     lastWords = []
     taken = []
+    authorized = new Set()
+    continuing = false
     mine.continuous = true
     mine.interimResults = true
     mine.lang = env.speechLang || 'en-GB'

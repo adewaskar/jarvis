@@ -31,7 +31,11 @@ const notify = () => listeners.forEach((l) => l())
 export function addLog(line: Omit<LogLine, 'at' | 'time'> & Partial<LogLine>): void {
   const at = line.at ?? Date.now()
   const full: LogLine = { ...line, at, time: line.time ?? new Date(at).toTimeString().slice(0, 8) }
-  lines = [...lines.slice(-(KEEP - 1)), full]
+  // A bridge line can arrive after a newer page line; it goes where its time
+  // says, not at the end. Almost always that is the end, so search backwards.
+  let i = lines.length
+  while (i > 0 && lines[i - 1].at > at) i--
+  lines = [...lines.slice(0, i), full, ...lines.slice(i)].slice(-KEEP)
   notify()
 }
 

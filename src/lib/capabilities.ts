@@ -24,6 +24,9 @@ export type Capabilities = {
   tts: boolean
   /** Which engine `tts` is — 'piper' (local) or 'elevenlabs'. */
   ttsEngine?: 'piper' | 'elevenlabs' | null
+  /** The bridge has ElevenLabs switched off (JARVIS_ELEVENLABS=0). The page
+   *  then must not call it directly with a key of its own either. */
+  elevenlabsOff?: boolean
 }
 
 /** Browser-only until the probe says otherwise. Safe default: the app works. */
@@ -45,7 +48,7 @@ export function caps(): Capabilities {
 export function loseCloudSpeech(): void {
   refused = true
   const piper = current.ttsEngine === 'piper'
-  current = { stt: false, tts: piper, ttsEngine: piper ? 'piper' : null }
+  current = { ...current, stt: false, tts: piper, ttsEngine: piper ? 'piper' : null }
   void probeCapabilities()
 }
 
@@ -83,6 +86,7 @@ export async function probeCapabilities(): Promise<Capabilities> {
         stt?: boolean
         tts?: boolean
         ttsEngine?: 'piper' | 'elevenlabs' | null
+        elevenlabsOff?: boolean
       }
       const engine = h.ttsEngine ?? (h.tts ? 'elevenlabs' : null)
       // A refusal this page has already seen outranks a bridge that has not
@@ -92,6 +96,7 @@ export async function probeCapabilities(): Promise<Capabilities> {
         stt: Boolean(h.stt) && !refused,
         tts: usable,
         ttsEngine: usable ? engine : null,
+        elevenlabsOff: Boolean(h.elevenlabsOff),
       }
     }
   } catch {

@@ -26,13 +26,28 @@ const KEY_SHAPES = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
 ]
 
-/** `Authorization: Bearer x`, `x-api-key: x`, `Cookie: x`. */
+/**
+ * `Authorization: Bearer x`, `x-api-key: x`, and the same headers serialised as
+ * JSON (`"Authorization":"Basic x"`), so a header logged from a fetch options
+ * object is hidden as surely as one on a curl command line.
+ */
 const AUTH_HEADER =
-  /\b(authorization|proxy-authorization|x-api-key|xi-api-key|api-key|cookie|set-cookie)(\s*[:=]\s*)(?:(bearer|basic|token)\s+)?([^\s"',;]+)/gi
+  /\b(authorization|proxy-authorization|x-api-key|xi-api-key|api-key)(["']?\s*[:=]\s*["']?)(?:(bearer|basic|token)\s+)?([^\s"',;]+)/gi
 
-/** `password=x`, `API_KEY: x`, `"token": "x"`. */
+/**
+ * `Cookie: a=1; b=2`. Every pair is a credential and none of them is named
+ * like one, so the whole value goes, up to the end of the line or the closing
+ * quote — not just the first pair.
+ */
+const COOKIE_HEADER = /\b(cookie|set-cookie)(["']?\s*[:=]\s*)(["']?)([^\n"']*)/gi
+
+/**
+ * `password=x`, `API_KEY: x`, `"token": "x"`, `SECRET="two words"`.
+ * A quoted value is taken through its closing quote, spaces and all; any
+ * non-empty value counts, since the name alone says it is a secret.
+ */
 const NAMED_SECRET =
-  /\b([A-Za-z0-9_-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_-]*)("?\s*[:=]\s*"?)([^\s"',;&]{4,})/gi
+  /\b([A-Za-z0-9_-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_-]*)(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/gi
 
 /** `--password x`, `-p:x` style flags on a command line. */
 const SECRET_FLAG =
@@ -49,12 +64,16 @@ export function redact(text) {
   out = out.replace(AUTH_HEADER, (_, name, sep, scheme) =>
     `${name}${sep}${scheme ? `${scheme} ` : ''}${HIDDEN}`,
   )
-  out = out.replace(URL_LOGIN, (_, scheme, user) => `${scheme}${user}:${HIDDEN}@`)
-  out = out.replace(NAMED_SECRET, (whole, name, sep, value) =>
-    value.startsWith(HIDDEN) || /^(?:bearer|basic|token)$/i.test(value)
-      ? whole
-      : `${name}${sep}${HIDDEN}`,
+  out = out.replace(COOKIE_HEADER, (whole, name, sep, quote, value) =>
+    value.trim() ? `${name}${sep}${quote}${HIDDEN}` : whole,
   )
+  out = out.replace(URL_LOGIN, (_, scheme, user) => `${scheme}${user}:${HIDDEN}@`)
+  out = out.replace(NAMED_SECRET, (whole, name, sep, value) => {
+    const quote = /^["']/.test(value) ? value[0] : ''
+    const inner = quote ? value.slice(1, -1) : value
+    if (!inner || inner.startsWith(HIDDEN) || /^(?:bearer|basic|token)$/i.test(inner)) return whole
+    return `${name}${sep}${quote}${HIDDEN}${quote}`
+  })
   out = out.replace(SECRET_FLAG, (_, flag, sep) => `${flag}${sep}${HIDDEN}`)
   return out
 }

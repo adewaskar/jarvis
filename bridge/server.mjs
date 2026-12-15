@@ -659,6 +659,8 @@ let elevenRefused = false
  */
 const PIPER_CFG = piperConfig()
 const piper = PIPER_CFG.usable ? startPiper(PIPER_CFG) : null
+/** null while Piper is still starting, then whether it actually came up. */
+let piperUp = null
 
 /** Telegram, when TELEGRAM_BOT_TOKEN is set (see TELEGRAM_CFG). Started once
  *  the bridge listens. */
@@ -921,10 +923,23 @@ const handleRequest = async (req, res) => {
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey()) && !elevenRefused
     // Piper only speaks; hearing still needs ElevenLabs or the browser.
-    const ttsEngine = piper ? 'piper' : eleven ? 'elevenlabs' : null
+    // Piper counts while it is starting, so a cold start does not cost the
+    // page its local voice; once it has failed to start, it no longer does.
+    const ttsEngine = piper && piperUp !== false ? 'piper' : eleven ? 'elevenlabs' : null
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
     return res.end(
-      JSON.stringify({ ok: true, tts: Boolean(ttsEngine), stt: eleven, ttsEngine }),
+      JSON.stringify({
+        ok: true,
+        tts: Boolean(ttsEngine),
+        stt: eleven,
+        ttsEngine,
+        // Switched off on purpose: the page must not reach ElevenLabs on its
+        // own key either, or the off switch would only be half a switch.
+        elevenlabsOff: ELEVENLABS_OFF,
+        // Lets the desktop launcher tell whether a bridge that is already
+        // running is in the mode it was asked for.
+        writes: ALLOW_WRITES,
+      }),
     )
   }
 
@@ -1083,7 +1098,9 @@ const handleRequest = async (req, res) => {
       res.writeHead(400, cors)
       return res.end('no text')
     }
-    const want = lang === 'nl' ? 'nl' : 'en'
+    // An unknown language stays unknown: read in the English voice it would
+    // only sound wrong. Missing means an older page, which only sent nl or en.
+    const want = typeof lang === 'string' && lang ? lang : 'en'
     // A language without its own voice is not read in another's accent: the
     // sentence goes to ElevenLabs, or back to the browser voice.
     if (piper && piper.languages().includes(want)) {
@@ -1348,6 +1365,13 @@ if (!DISABLED.has('browser')) void chromeAvailable().then((ok) => {
   )
 })
 
+if (brainState.profileError) {
+  console.warn(
+    `[jarvis] memory profile in ${BRAIN} could not be read` +
+      ` (${brainState.profileError.code ?? brainState.profileError.message})` +
+      ' — JARVIS starts without what he knows about you.',
+  )
+}
 if (brainState.writable) {
   console.log(`[jarvis] memory in ${BRAIN}`)
 } else {
@@ -1362,11 +1386,11 @@ if (SELF_EDIT) console.log(`[jarvis] may edit its own code in ${REPO}`)
 if (ELEVENLABS_OFF) console.log('[jarvis] ElevenLabs off (JARVIS_ELEVENLABS=0) — the key is kept, nothing uses it')
 if (piper) {
   // Warmed now, so the first sentence does not wait for the voices to load.
-  piper.ready().then((ok) =>
-    ok
-      ? console.log(`[jarvis] local voice (Piper) ready: ${piper.languages().join(', ')}`)
-      : console.warn('[jarvis] local voice (Piper) did not start — using ElevenLabs or the browser voice'),
-  )
+  piper.ready().then((ok) => {
+    piperUp = ok
+    if (ok) console.log(`[jarvis] local voice (Piper) ready: ${piper.languages().join(', ')}`)
+    else console.warn('[jarvis] local voice (Piper) did not start — using ElevenLabs or the browser voice')
+  })
 } else if (!process.env.JARVIS_TTS && (existsSync(PIPER_CFG.python) || Object.keys(PIPER_CFG.voices).length)) {
   console.log('[jarvis] local voice (Piper) incomplete: needs its Python environment and a voice — see README')
 }
@@ -2005,6 +2029,9 @@ wss.on('connection', (socket) => {
       const text = msg.text
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
+        // The socket went while the previous turn settled. Starting a session
+        // or arming the stall timer now would leave both behind, unowned.
+        if (closed) return
         // After a long quiet spell, start clean rather than trust a session
         // that has been sitting idle. The earlier conversation is dropped.
         if (

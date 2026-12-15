@@ -220,6 +220,25 @@ function dutchVoice(): SpeechSynthesisVoice | null {
 const NL_WORDS = new Set('de het een en ik je jij u niet wat hoe van op met dat dit zijn is er te voor maar ook nog wel naar bij uw meneer mevrouw heb hebt heeft kan kunt wordt zal graag goed dag'.split(' '))
 const EN_WORDS = new Set('the a an and i you not what how of on with that this are is there to for but also still well at by your sir have has can will would good day it'.split(' '))
 
+/**
+ * The language a sentence is in, as far as the local voices care: nl, en, or
+ * 'other' for a sentence of some length with neither language's common words
+ * in it — German, French — which no local voice should read. Short lines with
+ * no evidence either way ("Okay.") stay English, as they always were.
+ */
+export function speechLangOf(text: string): 'nl' | 'en' | 'other' {
+  let nl = 0
+  let en = 0
+  const all = text.toLowerCase().match(/[a-zà-ÿ']+/g) ?? []
+  for (const w of all) {
+    if (NL_WORDS.has(w)) nl++
+    if (EN_WORDS.has(w)) en++
+  }
+  if (nl > en) return 'nl'
+  if (en === 0 && nl === 0 && all.length >= 4) return 'other'
+  return 'en'
+}
+
 /** Whether a sentence reads as Dutch, by counting common short words. */
 export function looksDutch(text: string): boolean {
   let nl = 0
@@ -620,7 +639,9 @@ export function createSpeaker(): Speaker {
       diag.spoken++
       diag.lastText = text.slice(0, 60)
       diag.voice =
-        diag.engine === 'kokoro' ? KOKORO_VOICE : diag.engine === 'piper' ? 'Piper' : 'ElevenLabs'
+        providerOf.get(url) ??
+        (diag.engine === 'kokoro' ? KOKORO_VOICE : diag.engine === 'piper' ? 'Piper' : 'ElevenLabs')
+      providerOf.delete(url)
 
       let read: (() => number) | null = null
       const ctx = outputContext()
@@ -767,6 +788,9 @@ export function createSpeaker(): Speaker {
 
 /** Only used when USE_ELEVENLABS is on. Bridge proxy first (it already holds
  *  the key), then a direct key, then null to fall back to the native voice. */
+/** Which service produced each generated clip, keyed by its object URL. */
+const providerOf = new Map<string, string>()
+
 async function fetchCloudAudio(text: string): Promise<string | null> {
   if (BACKEND === 'bridge') {
     try {
@@ -774,15 +798,24 @@ async function fetchCloudAudio(text: string): Promise<string | null> {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         // The language picks the bridge's local voice: Flemish for Dutch.
-        body: JSON.stringify({ text, lang: looksDutch(text) ? 'nl' : 'en' }),
+        body: JSON.stringify({ text, lang: speechLangOf(text) }),
       })
-      if (res.ok) return URL.createObjectURL(await res.blob())
+      if (res.ok) {
+        const blob = await res.blob()
+        const url = URL.createObjectURL(blob)
+        // Piper answers in WAV, ElevenLabs in MP3: the format says who spoke,
+        // which the engine setting alone does not when one stood in for the other.
+        providerOf.set(url, blob.type.includes('wav') ? 'Piper' : 'ElevenLabs')
+        return url
+      }
     } catch {
       /* fall through */
     }
   }
 
-  if (env.elevenKey) {
+  // Not after a refusal (the key is known bad) and not when the bridge has
+  // ElevenLabs switched off — the page's own key must not route around that.
+  if (env.elevenKey && !cloudRefused() && !caps().elevenlabsOff) {
     try {
       const res = await fetch(
         `https://api.elevenlabs.io/v1/text-to-speech/${env.elevenVoiceId}/stream` +

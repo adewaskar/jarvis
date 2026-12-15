@@ -114,6 +114,9 @@ if (port) {
 }
 
 vendorWasm()
+// The desktop launcher starts the face on its own when the bridge is already
+// up; --prepare gives it the same hand-tracking files without starting anything.
+if (process.argv.includes('--prepare')) process.exit(0)
 
 console.log('\nJ.A.R.V.I.S. starting — the brain and the face.\n')
 run('bridge', 'node', ['bridge/server.mjs'], '36', bridgeEnv)

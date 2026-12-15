@@ -69,7 +69,10 @@ const fragment = /* glsl */ `
 
   // A soft complete circle at radius r0, w wide.
   float band(float r, float r0, float w) {
-    return exp(-pow((r - r0) / w, 2.0));
+    // d*d rather than pow(d, 2.0): GLSL leaves pow undefined for a negative
+    // base, which is every point inside the peak.
+    float d = (r - r0) / w;
+    return exp(-(d * d));
   }
 
   #define TAU 6.28318530718
@@ -93,7 +96,7 @@ const fragment = /* glsl */ `
 
     float kOutline = mix(1.0, 0.45, wSphere) * mix(1.0, 1.20, wWire);
     float kLines   = mix(1.0, 0.35, wSphere) * mix(1.0, 2.40, wWire);
-    float kMesh    = mix(1.0, 0.60, wSphere) * mix(1.0, 0.25, wWire);
+    float kMesh    = mix(1.0, 0.60, wSphere) * mix(1.0, 0.00, wWire);
     float kWash    = mix(1.0, 1.60, wSphere) * mix(1.0, 0.00, wWire);
     float kGlow    = mix(1.0, 2.00, wSphere) * mix(1.0, 0.30, wWire);
 
@@ -101,7 +104,9 @@ const fragment = /* glsl */ `
     // A white-hot disc with a faint living shimmer, blown out by bloom.
     float shimmer = fbm(p * 9.0 + vec2(uPhase * 0.7, -uPhase * 0.5));
     float coreR   = 0.165 + uLevel * 0.012;
-    float coreDisc = smoothstep(coreR, coreR - 0.022, r);
+    // Edges in ascending order: smoothstep is undefined when they are not.
+    // Wire mode is a lattice, so the filled disc goes; the hot centre stays.
+    float coreDisc = (1.0 - smoothstep(coreR - 0.022, coreR, r)) * (1.0 - wWire);
     float coreHot  = exp(-pow(r / (coreR * 0.55), 2.0));
     float core = coreDisc * (0.55 + shimmer * 0.25 + uLevel * 0.5)
                + coreHot * (0.6 + uLevel * 0.6);
@@ -157,7 +162,7 @@ const fragment = /* glsl */ `
     float bk = floor(a / TAU * BOLTS + 0.5);
     float ba = bk * TAU / BOLTS;
     float bd = length(p - 0.674 * vec2(cos(ba), sin(ba)));
-    float bolt = band(bd, 0.013, 0.0035) * 0.8 + smoothstep(0.006, 0.0, bd) * 0.3;
+    float bolt = band(bd, 0.013, 0.0035) * 0.8 + (1.0 - smoothstep(0.0, 0.006, bd)) * 0.3;
 
     // -- sweep ---------------------------------------------------------------
     // A light travelling round the hardware with a fading wake, so there is
@@ -165,7 +170,7 @@ const fragment = /* glsl */ `
     float sweepA = mod(uPhase * 0.55, TAU);
     float dA = mod(a - sweepA + TAU + 3.14159, TAU) - 3.14159;
     float wake = smoothstep(-2.6, -0.15, dA) * (1.0 - smoothstep(0.0, 0.22, dA));
-    float radar = wake * (coil * 0.30 + leak * 0.50 + housing * 0.20 + lip * 0.4)
+    float radar = wake * ((coil * 0.30 + leak * 0.50 + housing * 0.20) * (1.0 - wWire) + lip * 0.4)
                 * (0.5 + uLevel * 0.5);
 
     // A slow pulse rippling out from the core, the reactor's heartbeat.
@@ -175,7 +180,7 @@ const fragment = /* glsl */ `
     float bloom = exp(-r * 4.0) * (0.25 + uLevel * 0.40);
     float halo  = band(r, 0.77, 0.035) * (0.06 + uLevel * 0.08);
 
-    float bodyFill = wSphere * smoothstep(0.76, 0.40, r) * (0.10 + uLevel * 0.10);
+    float bodyFill = wSphere * (1.0 - smoothstep(0.40, 0.76, r)) * (0.10 + uLevel * 0.10);
 
     float v = (lip + rim + segRim + lens) * kOutline
             + (grooves + bolt + coilWire) * kLines

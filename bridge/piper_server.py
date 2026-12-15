@@ -77,9 +77,13 @@ class Handler(BaseHTTPRequestHandler):
             if length > 64 * 1024:
                 return self.reply(413, b"body too large")
             data = json.loads(self.rfile.read(length) or b"{}")
-            text = str(data.get("text") or "").strip()[:MAX_TEXT]
+            text = str(data.get("text") or "").strip()
             if not text:
                 return self.reply(400, b"no text")
+            # Refuse rather than cut: half a sentence played back with a 200
+            # gives the page no reason to fall back to a voice that reads it all.
+            if len(text) > MAX_TEXT:
+                return self.reply(413, b"text too long")
             buf = io.BytesIO()
             with lock, wave.open(buf, "wb") as wav:
                 pick(str(data.get("lang") or "")).synthesize_wav(text, wav, syn_config=config)

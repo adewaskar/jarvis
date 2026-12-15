@@ -68,7 +68,7 @@ export function ensureBrain(dir) {
       )
     }
     accessSync(dir, constants.W_OK)
-    return { readable: true, writable: true, error: null }
+    return { readable: true, writable: true, error: null, profileError: profileProblem(profile) }
   } catch (err) {
     let readable = false
     try {
@@ -77,19 +77,38 @@ export function ensureBrain(dir) {
     } catch {
       /* not even readable */
     }
-    return { readable, writable: false, error: err }
+    return {
+      readable,
+      writable: false,
+      error: err,
+      profileError: readable ? profileProblem(join(dir, PROFILE)) : null,
+    }
   }
 }
 
-/** The profile's text, or '' when there is none. */
+/** Why the profile cannot be read, or null when it can (or does not exist). */
+function profileProblem(path) {
+  try {
+    if (existsSync(path)) accessSync(path, constants.R_OK)
+    return null
+  } catch (err) {
+    return err
+  }
+}
+
+/**
+ * The profile's text: '' when there is none, null when it exists but could not
+ * be read. The two must not look alike — an unreadable profile presented as an
+ * empty one tells him he knows nothing about the user, which is not true.
+ */
 export function readProfile(dir) {
   try {
     const text = readFileSync(join(dir, PROFILE), 'utf8').trim()
     return text.length > PROFILE_CAP
       ? text.slice(0, PROFILE_CAP) + '\n[profile truncated]'
       : text
-  } catch {
-    return ''
+  } catch (err) {
+    return err?.code === 'ENOENT' ? '' : null
   }
 }
 
@@ -133,7 +152,11 @@ ${
 }
 Current ${PROFILE}:
 <profile>
-${profile || '(empty)'}
+${
+  profile === null
+    ? '(could not be read this session — what is in it is unknown, not empty; do not overwrite it)'
+    : profile || '(empty)'
+}
 </profile>
 
 `
