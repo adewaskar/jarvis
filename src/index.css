@@ -1898,3 +1898,11 @@ kbd {
   transform: scaleX(-1);
   background: #000;
 }
+
+/* text input */
+.textbox { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 6; width: min(520px, 60vw); display: flex; gap: 8px; text-transform: none; letter-spacing: 0.02em; color: var(--accent); transition: color 600ms ease; }
+.textbox input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: #eaf9ff; padding: 6px 10px; background: color-mix(in srgb, var(--accent) 8%, rgba(2, 8, 12, 0.7)); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); outline: none; }
+.textbox input::placeholder { color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.textbox input:focus { border-color: var(--accent); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 30%, transparent); }
+.textbox button { font: inherit; font-size: 10px; letter-spacing: 0.2em; color: var(--accent); padding: 0 12px; cursor: pointer; background: color-mix(in srgb, var(--accent) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.textbox button:disabled, .textbox input:disabled { opacity: 0.4; cursor: default; }

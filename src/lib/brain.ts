@@ -1,5 +1,7 @@
 import { BACKEND } from '../config'
-import * as direct from './anthropic'
+import * as anthropic from './anthropic'
+import * as groq from './groq'
+const direct = ((import.meta as any).env?.VITE_DIRECT_BACKEND ?? 'anthropic') === 'groq' ? groq : anthropic
 import * as bridge from './bridge'
 import type { AskHandlers, Msg } from './anthropic'
 import type { Blade, Panel } from '../store'
