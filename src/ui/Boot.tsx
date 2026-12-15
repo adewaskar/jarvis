@@ -8,7 +8,7 @@ import { useStore } from '../store'
  * Four beats, in order, cyan on black:
  *   1. an angular status bar — "INITIATING SYSTEM" — over a scrolling boot log,
  *      with a segmented bar filling left to right;
- *   2. concentric reticle rings assembling inward until "J.A.R.V.I.S" resolves
+ *   2. concentric reticle rings assembling inward until "N.E.C.M.İ" resolves
  *      at the centre;
  *   3. the suit schematic — a wireframe figure with component call-outs;
  *   4. the triangular arc reactor lighting from a dim outline to full glow,
@@ -24,12 +24,12 @@ import { useStore } from '../store'
 const T = { rings: 2600, suit: 5200, reactor: 7200 }
 
 const LOG = [
-  'MOUNT F:/BACKUP/GHOST (HIDDEN)',
-  'EXTEND SYSTEM MEMORY .......... OK',
-  'TELEMETRY / COMP CLIMATION',
-  'REMOVE SYSTEM CONFIGURATION',
-  'CHECKSUM ...................... OK',
-  'RUN SYSTEM TOOL',
+  'YEDEK BİRİM BAĞLANIYOR',
+  'SİSTEM BELLEĞİ ................ TAMAM',
+  'TELEMETRİ / UYUM',
+  'SİSTEM AYARLARI YÜKLENİYOR',
+  'SAĞLAMA ....................... TAMAM',
+  'SİSTEM ARACI ÇALIŞIYOR',
 ]
 
 type Stage = 'bar' | 'rings' | 'suit' | 'reactor'
@@ -78,7 +78,7 @@ export function Boot() {
         <div className={`boot-bar ${stage !== 'bar' ? 'boot-bar-dim' : ''}`}>
           <div className="boot-bar-frame">
             <span className="boot-bar-title">
-              INITIATING SYSTEM 1<span className="boot-dots">…</span>
+              SİSTEM BAŞLATILIYOR<span className="boot-dots">…</span>
               <span className="boot-cursor" />
             </span>
             <div className="boot-seg">
@@ -146,7 +146,7 @@ function Rings({ reduced }: { reduced: boolean }) {
         animate={{ opacity: 1, letterSpacing: '0.42em' }}
         transition={{ duration: 0.7, delay: 0.5, ease }}
       >
-        J.A.R.V.I.S
+        N.E.C.M.İ
       </motion.text>
     </svg>
   )

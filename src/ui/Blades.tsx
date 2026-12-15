@@ -143,8 +143,8 @@ const CameraView = memo(function CameraView() {
       .catch((err: DOMException) =>
         failed_(
           err?.name === 'NotAllowedError'
-            ? 'Camera access is not permitted.'
-            : `The camera could not be opened: ${err?.message ?? err}`,
+            ? 'Kamera izni verilmedi.'
+            : `Kamera açılamadı: ${err?.message ?? err}`,
         ),
       )
     return () => {
@@ -179,7 +179,7 @@ const Body = memo(function Body({ blade }: { blade: Blade }) {
 
   if (blade.kind === 'embed' && blade.url) {
     const embed = embedUrl(blade.url)
-    if (!embed) return <p className="bl-note">That video link could not be played.</p>
+    if (!embed) return <p className="bl-note">Bu video oynatılamadı.</p>
     return (
       <iframe
         className="bl-frame"
@@ -235,7 +235,7 @@ const Body = memo(function Body({ blade }: { blade: Blade }) {
     )
   }
 
-  return <p className="bl-note">Nothing to show.</p>
+  return <p className="bl-note">Gösterilecek bir şey yok.</p>
 })
 
 /* -------------------------------------------------------------------- card */
@@ -539,7 +539,7 @@ function Card({
                   setSize(null)
                   setPos({ x: 0, y: 0 })
                 }}
-                title="Back where it started"
+                title="Eski yerine al"
               >
                 ⤾
               </button>
@@ -550,7 +550,7 @@ function Card({
                 e.stopPropagation()
                 onExpand()
               }}
-              title={expanded ? 'Shrink (E)' : 'Full screen (E)'}
+              title={expanded ? 'Küçült (E)' : 'Tam ekran (E)'}
             >
               {expanded ? '⤡' : '⤢'}
             </button>
@@ -560,7 +560,7 @@ function Card({
                 e.stopPropagation()
                 onClose()
               }}
-              title="Close (X)"
+              title="Kapat (X)"
             >
               ✕
             </button>
@@ -572,7 +572,7 @@ function Card({
         </div>
 
         {/* Resize grip. Absent while expanded, where the size is the point. */}
-        {!expanded && <span className="bl-grip" onPointerDown={onGrip} title="Drag to resize" />}
+        {!expanded && <span className="bl-grip" onPointerDown={onGrip} title="Boyutlandırmak için sürükleyin" />}
       </motion.section>
     </motion.div>
   )

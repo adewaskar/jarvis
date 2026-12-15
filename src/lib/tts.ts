@@ -149,7 +149,7 @@ const SENTENCE_END = /([.!?]["'')\]”’]?\s)|(\n\n)/
 /** Full stops that are not sentence ends. Cutting on these puts an audible
  *  gap inside "Mr. Stark" and reads as a stutter. */
 const ABBREVIATION =
-  /(?:^|\s)(mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|approx|inc|ltd|co|no|vol|fig|dept|est|min|max|hr|hrs|a\.m|p\.m|u\.s|u\.k|no)\.$/i
+  /(?:^|\s)(vb|vd|örn|bkz|av|sn|doç|mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|e\.g|i\.e|approx|inc|ltd|co|no|vol|fig|dept|est|min|max|hr|hrs|a\.m|p\.m|u\.s|u\.k|no)\.$/i
 
 /**
  * Nobody punctuates forever, but a model occasionally writes a long clause
@@ -179,7 +179,11 @@ function score(v: SpeechSynthesisVoice): number {
 
   // The macOS British male, and the closest thing to the character available
   // without leaving the machine.
-  if (n.startsWith('daniel')) s += 100
+  // Türkçe sesler: Edge'in çevrim içi doğal sesleri ve Windows'un yerel sesi.
+  if (/\bahmet\b/.test(n)) s += 120
+  else if (/\bemel\b/.test(n)) s += 110
+  else if (/\btolga\b/.test(n)) s += 90
+  else if (n.startsWith('daniel')) s += 100
   else if (n.includes('google uk english male')) s += 85
   else if (/\b(oliver|arthur|jamie|malcolm)\b/.test(n)) s += 80
   // Newer macOS en-GB male voices — casual, but serviceable.
@@ -189,7 +193,8 @@ function score(v: SpeechSynthesisVoice): number {
   if (n.includes('premium')) s += 30
   else if (n.includes('enhanced')) s += 20
 
-  if (/en[-_]gb/i.test(v.lang)) s += 25
+  if (/^tr/i.test(v.lang)) s += 50
+  else if (/en[-_]gb/i.test(v.lang)) s += 25
   else if (/^en/i.test(v.lang)) s += 5
 
   // Voices that clearly aren't a butler.
@@ -212,7 +217,7 @@ const USABLE = 40
 export function candidateVoices(): SpeechSynthesisVoice[] {
   return speechSynthesis
     .getVoices()
-    .filter((v) => /^en/i.test(v.lang))
+    .filter((v) => /^tr/i.test(v.lang))
     .map((v) => ({ v, s: score(v) }))
     .filter((x) => x.s >= USABLE)
     .sort((a, b) => b.s - a.s)
@@ -232,11 +237,12 @@ function pickVoice(): SpeechSynthesisVoice | null {
   const saved = localStorage.getItem(VOICE_PREF_KEY)
   if (saved) {
     const hit = all.find((v) => v.name === saved)
-    if (hit) return (cachedVoice = hit)
+    // Eski İngilizce tercih Türkçeyi ezmesin.
+    if (hit && /^tr/i.test(hit.lang)) return (cachedVoice = hit)
     localStorage.removeItem(VOICE_PREF_KEY)
   }
 
-  cachedVoice = candidateVoices()[0] ?? all.find((v) => /^en/i.test(v.lang)) ?? null
+  cachedVoice = candidateVoices()[0] ?? all.find((v) => /^tr/i.test(v.lang)) ?? null
   return cachedVoice
 }
 
@@ -262,6 +268,26 @@ export function cycleVoice(): string {
   localStorage.setItem(VOICE_PREF_KEY, next.name)
   cachedVoice = next
   return next.name
+}
+
+/** Pick a voice by name, from the settings panel. */
+export function setVoiceByName(name: string): void {
+  const hit = candidateVoices().find((v) => v.name === name)
+  if (!hit) return
+  localStorage.setItem(VOICE_PREF_KEY, hit.name)
+  cachedVoice = hit
+}
+
+const RATE_KEY = 'necmi.rate'
+const DEFAULT_RATE = 0.92
+
+export function speechRate(): number {
+  const r = Number(localStorage.getItem(RATE_KEY))
+  return r >= 0.7 && r <= 1.4 ? r : DEFAULT_RATE
+}
+
+export function setSpeechRate(r: number): void {
+  localStorage.setItem(RATE_KEY, String(r))
 }
 
 // Voices load asynchronously in Chrome; the first call usually returns nothing.
@@ -323,7 +349,7 @@ function shape(text: string): string {
       // The vocative wants its comma — that small beat before "sir" does most
       // of the characterisation. Anchored to a following pause or end of line
       // so the honorific is left alone: "Sir Isaac Newton" is not a vocative.
-      .replace(/([^,\s])\s+(sir)(\s*[.,!?;:]|\s*$)/gi, '$1, $2$3')
+      .replace(/([^,\s])\s+(sir|efendim)(\s*[.,!?;:]|\s*$)/gi, '$1, $2$3')
       .replace(/\s+/g, ' ')
       .trim()
   )
@@ -477,11 +503,11 @@ export function createSpeaker(): Speaker {
       const u = new SpeechSynthesisUtterance(text)
       const voice = pickVoice()
       if (voice) u.voice = voice
-      u.lang = voice?.lang ?? 'en-GB'
+      u.lang = voice?.lang ?? 'tr-TR'
       // Deliberate, and deliberately invariant — the character's pace does not
       // change with stakes, and that steadiness is most of the effect. This
       // lands around 130 wpm, below the median for film dialogue.
-      u.rate = 0.92
+      u.rate = speechRate()
       // Mid-baritone, and *not* pushed lower for gravitas. The voice is
       // clarity-weighted rather than chest-weighted; dropping it further reads
       // as a film-trailer voiceover, which is the wrong character entirely.

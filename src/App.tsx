@@ -25,11 +25,19 @@ import {
   watchCapture,
   watchUi,
   watchConnection,
+  watchChip,
+  watchNudge,
   connectedLabels,
   usingBridge,
   type Msg,
 } from './lib/brain'
-import { startAnalyser, micLevel } from './lib/audio'
+import { Chips } from './ui/Chips'
+import { startAnalyser, micLevel, resetMic } from './lib/audio'
+import { sendFrame, watchReminders } from './lib/bridge'
+import { CommandBar } from './ui/CommandBar'
+import { Home } from './ui/Home'
+import { ErrorBar } from './ui/ErrorBar'
+import { MIC_EVENT, Settings } from './ui/Settings'
 import { probeCapabilities } from './lib/capabilities'
 import { env } from './config'
 
@@ -63,11 +71,11 @@ const newId = () =>
 
 /** The same mishearings voice.ts accepts for the wake word — otherwise a turn
  *  that woke him as "travis" gets that word sent on to the model as a question. */
-const NAME = '(?:jarvis|jarvys|jervis|travis|jarviss|java\'s|jarv)'
+const NAME = '(?:nec\\s?m[iıİî]|nejm[iı]|neçm[iı]|nesm[iı]|nefm[iı]|nedm[iı]|necmiye)'
 /** A bare vocative — "Jarvis", "hey jarvis" — with nothing asked. */
-const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}[\\s,.!?]*$`, 'i')
+const BARE_NAME = new RegExp(`^(?:hey|hi|ok|okay|hay|hei|ey)?\\s*${NAME}[\\s,.!?]*$`, 'i')
 /** A leading vocative on a real command: "Jarvis, what's the weather". */
-const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|yo)?\\s*${NAME}\\b[\\s,.:!?-]*`, 'i')
+const LEADING_NAME = new RegExp(`^(?:hey|hi|ok|okay|hay|hei|ey)?\\s*${NAME}(?=$|[\\s,.:!?-])[\\s,.:!?-]*`, 'i')
 
 export default function App() {
   const store = useStore
@@ -83,6 +91,10 @@ export default function App() {
    */
   const turn = useRef(0)
   const booting = useRef(false)
+  /** The microphone failed and the voice loop is not running. */
+  const micDown = useRef(false)
+  /** Reminders waiting for a quiet moment, by id. */
+  const reminders = useRef(new Map<string, string>())
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -123,7 +135,7 @@ export default function App() {
 
   // -- one turn -------------------------------------------------------------
 
-  const respond = async (said: string): Promise<void> => {
+  const respond = async (said: string, hidden = false): Promise<void> => {
     const mine = ++turn.current
     const stale = () => mine !== turn.current
 
@@ -134,7 +146,7 @@ export default function App() {
     s.clearPanels()
     s.clearBlades()
     s.setCaption('')
-    s.pushTurn({ id: newId(), role: 'user', text: said })
+    if (!hidden) s.pushTurn({ id: newId(), role: 'user', text: said })
     s.setPhase('thinking')
 
     const spk = createSpeaker()
@@ -145,9 +157,15 @@ export default function App() {
     const turnId = newId()
     let started = false
     let filled = false
+    let source: 'gemini' | undefined
 
     try {
       const { text } = await ask(said, history.current, {
+        onSource: (from) => {
+          if (stale()) return
+          source = from
+          store.getState().setActiveTool(from)
+        },
         onText: (delta) => {
           if (stale()) return
           if (!started) {
@@ -157,7 +175,7 @@ export default function App() {
             // clear the readout while a slow tool was still running.
             store.getState().setActiveTool(null)
             music.working(false)
-            store.getState().pushTurn({ id: turnId, role: 'jarvis', text: '' })
+            store.getState().pushTurn({ id: turnId, role: 'jarvis', text: '', source })
           }
           store.getState().appendToLastTurn(delta)
           spk.push(delta)
@@ -203,7 +221,12 @@ export default function App() {
       sfx.play('error')
       store
         .getState()
-        .setError(err instanceof Error ? err.message : 'Something went wrong.')
+        .setError(err instanceof Error ? err.message : 'Bir sorun oluştu.')
+      // Gemini being unavailable is an answer to what was asked, so say it too.
+      if (source && err instanceof Error) {
+        spk.say(err.message)
+        await spk.end()
+      }
     } finally {
       if (!stale()) {
         speaker.current = null
@@ -240,7 +263,7 @@ export default function App() {
     const phase = store.getState().phase
     if (phase === 'offline' || phase === 'boot') return
 
-    store.getState().setError(null)
+    if (!micDown.current) store.getState().setError(null)
     sfx.play('wake')
 
     // "Jarvis, what's happening in AI this week" in one breath. Waiting for a
@@ -312,7 +335,66 @@ export default function App() {
     store.getState().setCaption(text)
   }
 
+  /** A typed question. Same as a spoken one, minus the microphone. */
+  const onTyped = (text: string) => {
+    const p = store.getState().phase
+    if (p === 'offline' || p === 'boot') return
+    if (p === 'thinking' || p === 'tooling' || p === 'speaking') onSpeechStart()
+    silence()
+    void respond(text)
+  }
+
+  /** Say one waiting reminder, if nobody is in the middle of anything. */
+  const announceReminder = async () => {
+    const next = reminders.current.entries().next().value
+    const s = store.getState()
+    const quiet = s.phase === 'dormant' || (s.phase === 'listening' && !s.caption)
+    if (!next || !quiet) return
+    const [id, text] = next
+    reminders.current.delete(id)
+    sendFrame({ type: 'reminder_ack', id })
+
+    clearIdle()
+    silence()
+    const mine = ++turn.current
+    s.pushTurn({ id: newId(), role: 'jarvis', text: `Hatırlatma: ${text}` })
+    s.setPhase('speaking')
+    sfx.play('wake')
+    const spk = createSpeaker()
+    speaker.current = spk
+    spk.push(`Efendim, hatırlatma: ${text}`)
+    await spk.end()
+    if (mine !== turn.current) return
+    speaker.current = null
+    listen(FOLLOW_UP_MS)
+  }
+
+  const startListening = async () => {
+    micDown.current = false
+    voice.current = await startVoice({
+      mode,
+      onWake,
+      onSpeechStart,
+      onPartial,
+      onUtterance,
+      onError: onVoiceError,
+    })
+  }
+
+  /** Reopen the microphone: a different one was picked, or one came back. */
+  const restartVoice = async () => {
+    voice.current?.stop()
+    voice.current = null
+    resetMic()
+    await startAnalyser().catch(() => {})
+    await startListening()
+    if (!micDown.current && store.getState().error?.startsWith('Mikrofon')) {
+      store.getState().setError(null)
+    }
+  }
+
   const onVoiceError = (message: string) => {
+    micDown.current = true
     store.getState().setError(message)
   }
 
@@ -340,8 +422,8 @@ export default function App() {
         .getState()
         .setError(
           err instanceof Error
-            ? `Power-up failed: ${err.message}`
-            : 'Power-up failed. Click to try again.',
+            ? `Başlatılamadı: ${err.message}`
+            : 'Başlatılamadı. Tekrar denemek için tıklayın.',
         )
     }
   }
@@ -377,9 +459,9 @@ export default function App() {
       const note =
         req.mode === 'watch'
           ? req.when === 'past'
-            ? req.reason || 'reviewing the last few seconds'
-            : `${req.reason || 'watching'} · ${req.seconds}s`
-          : req.reason || 'taking a look'
+            ? req.reason || 'son saniyeler inceleniyor'
+            : `${req.reason || 'izleniyor'} · ${req.seconds} sn`
+          : req.reason || 'bakılıyor'
       store.getState().setLooking(note)
 
       // The past is only available if something has been remembering it, and
@@ -439,6 +521,9 @@ export default function App() {
         case 'effect':
           s.fireEffect(a.kind)
           break
+        case 'chips':
+          s.openChips()
+          break
         case 'reset':
           s.resetUi()
           break
@@ -454,13 +539,32 @@ export default function App() {
     // on screen still shows it. Better to say so than to let him quietly forget.
     watchConnection((state) => {
       if (state === 'lost') {
-        store.getState().setError('Bridge connection lost — reconnecting.')
+        store.getState().setError('Bağlantı koptu, yeniden bağlanılıyor.')
       } else if (state === 'reconnected') {
         store
           .getState()
-          .setError('Bridge reconnected. The previous conversation was not kept.')
+          .setError('Yeniden bağlandı. Önceki konuşma hatırlanmıyor.')
       }
     })
+    // Chip switches redial on purpose; the bridge session (and its memory)
+    // starts over, so say so in the transcript instead of the error banner.
+    watchChip((id) => {
+      const st = store.getState()
+      st.setChipId(id)
+      st.pushTurn({
+        id: newId(),
+        role: 'jarvis',
+        text: `[${id === 'jarvis' ? 'NECMİ' : id.toUpperCase()} takıldı — konuşma bağlamı sıfırlandı]`,
+      })
+    })
+    // Proactive notes: only when idle, never in the middle of a turn. The note
+    // goes to the model as a hidden system message, not as a user turn.
+    watchNudge((text) => {
+      const p = store.getState().phase
+      if (p !== 'dormant' && p !== 'listening') return
+      void respond(`(Sistem notu: ${text})`, true)
+    })
+    watchReminders((id, text) => reminders.current.set(id, text))
     const warming = warm().catch((err: Error) => s.setError(err.message))
 
     if (!usingBridge && !env.anthropicKey) {
@@ -482,7 +586,7 @@ export default function App() {
           if (voicePoll.current) clearInterval(voicePoll.current)
           voicePoll.current = null
         } else if (p > 0 && p < 1) {
-          store.getState().setBootNote(`voice ${Math.round(p * 100)}%`)
+          store.getState().setBootNote(`ses %${Math.round(p * 100)}`)
         }
       }, 200)
     }
@@ -517,14 +621,7 @@ export default function App() {
     store.getState().setVoice(currentVoiceName())
 
     // One voice loop, started once, running until the page closes.
-    voice.current = await startVoice({
-      mode,
-      onWake,
-      onSpeechStart,
-      onPartial,
-      onUtterance,
-      onError: onVoiceError,
-    })
+    await startListening()
 
     store.getState().setPhase('dormant')
   }
@@ -559,6 +656,36 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
+
+  useEffect(() => {
+    let busy = false
+    const reopen = () => {
+      const p = store.getState().phase
+      if (busy || p === 'offline' || p === 'boot') return
+      busy = true
+      void restartVoice().finally(() => {
+        busy = false
+      })
+    }
+    const say = setInterval(() => void announceReminder(), 1000)
+    // A microphone that was missing or refused: try again once there is one
+    // and it is permitted, without prompting over and over.
+    const retry = setInterval(() => {
+      if (!micDown.current) return
+      void (async () => {
+        const devices = await navigator.mediaDevices.enumerateDevices()
+        const perm = await navigator.permissions.query({ name: 'microphone' as PermissionName })
+        if (perm.state === 'granted' && devices.some((d) => d.kind === 'audioinput')) reopen()
+      })().catch(() => {})
+    }, 5000)
+    window.addEventListener(MIC_EVENT, reopen)
+    return () => {
+      clearInterval(say)
+      clearInterval(retry)
+      window.removeEventListener(MIC_EVENT, reopen)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // -- level pump + keys ----------------------------------------------------
 
@@ -598,7 +725,7 @@ export default function App() {
         silence()
         const demo = createSpeaker()
         speaker.current = demo
-        demo.say(`Voice set to ${name.replace(/\(.*?\)/g, '').trim()}. At your service, sir.`)
+        demo.say(`Ses ${name.replace(/\(.*?\)/g, '').trim()} olarak ayarlandı. Emrinizdeyim efendim.`)
         void demo.end()
         return
       }
@@ -623,8 +750,8 @@ export default function App() {
                 .getState()
                 .setError(
                   err?.name === 'NotAllowedError'
-                    ? 'Camera access denied — gesture control is unavailable.'
-                    : `Gesture control failed to start: ${err?.message ?? err}`,
+                    ? 'Kamera izni verilmedi, el kontrolü kullanılamıyor.'
+                    : `El kontrolü başlatılamadı: ${err?.message ?? err}`,
                 )
             })
         }
@@ -640,13 +767,13 @@ export default function App() {
         silence()
         const t = createSpeaker()
         speaker.current = t
-        t.say('Audio test. If you can hear this, speech output is working, sir.')
+        t.say('Ses testi. Bunu duyuyorsanız ses çıkışı çalışıyor efendim.')
         void t.end().then(() => {
           const d = (window as unknown as Record<string, Record<string, unknown>>).__tts
           console.info('[jarvis] audio test →', d)
           if (d && d.started === 0 && d.rescued === 0) {
             store.getState().setError(
-              `No sound produced. engine=${d.engine} voice=${d.voice} error=${d.lastError || 'none'}`,
+              `Ses çıkmadı. motor=${d.engine} ses=${d.voice} hata=${d.lastError || 'yok'}`,
             )
           }
         })
@@ -703,6 +830,11 @@ export default function App() {
       <Hud />
       <Boot />
       <Diagnostics />
+      <Chips />
+      <CommandBar onSubmit={onTyped} />
+      <Home onSubmit={onTyped} />
+      <Settings />
+      <ErrorBar />
       <Ignition onStart={() => void powerOn()} />
     </>
   )

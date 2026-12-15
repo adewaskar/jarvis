@@ -137,7 +137,11 @@ export function decideTool(name, allowWrites = false) {
     // without them JARVIS has no display at all. They also have to be named
     // here rather than left to the verb rules below, which read `ui_theme` as
     // a write and would hold the whole surface back behind allowWrites.
-    if (server === 'jarvis' || server === 'jarvis_ui') return true
+    if (server === 'jarvis' || server === 'jarvis_ui' || server === 'jarvis_desk') return true
+
+    // Necmi's own tools are narrow by construction: no shell, no file paths,
+    // and anything sent to another person is confirmed in necmi.mjs.
+    if (server === 'necmi') return true
 
     // The browser server gates itself, at construction: chromeServer() only
     // builds the acting tools — click, type, form input, close tab — when
@@ -180,7 +184,7 @@ export function decideTool(name, allowWrites = false) {
  * which is exactly what read-only mode withholds.
  */
 export function builtinTools(allowWrites = false) {
-  const reads = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch']
+  const reads = ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch', 'ToolSearch', 'Agent']
   return allowWrites ? [...reads, 'Bash', 'Write', 'Edit', 'NotebookEdit'] : reads
 }
 
@@ -206,7 +210,9 @@ const PATH_FIELDS = {
  * but JARVIS_FILE_ROOTS can widen the roots to the whole home directory, and a
  * page JARVIS has just read is exactly the thing that would ask for them.
  */
-const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.claude', '.config/gh', '.config/gcloud']
+// "claude code" is the user's working documents rather than a credential store,
+// but the rule is the same: never, whatever the roots say.
+const SECRET_DIRS = ['claude code', '.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.claude', '.config/gh', '.config/gcloud']
 const SECRET_FILES = /^(\.env(\..*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.claude\.json|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|kdbx))$/i
 
 /**
@@ -270,14 +276,14 @@ export function pathProblem(target, { cwd, roots }) {
   const real = resolveReal(resolvePath(cwd, expanded))
   if (!real) return `${target} cannot be resolved`
   if (!roots.some((root) => inside(root, real))) {
-    return `${target} is outside the folders JARVIS may use`
+    return `${target} is outside the folders Necmi may use`
   }
   const home = realpathSync(homedir())
   if (inside(home, real)) {
     // Lower-cased: on a case-insensitive volume ~/.SSH is ~/.ssh.
     const rel = relative(home, real).split(sep).join('/').toLowerCase()
     if (SECRET_DIRS.some((d) => rel === d || rel.startsWith(d + '/'))) {
-      return `${target} holds credentials`
+      return `${target} is a protected folder`
     }
   }
   if (SECRET_FILES.test(basename(real))) return `${target} holds credentials`
@@ -296,7 +302,7 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
     return {
       allow: false,
       reason:
-        'Blocked: JARVIS is running in read-only mode and cannot take actions' +
+        'Blocked: Necmi is running in read-only mode and cannot take actions' +
         ' that change anything. Tell the user this action is unavailable' +
         ' until they enable write access on the machine.',
     }
@@ -304,6 +310,12 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
   for (const field of PATH_FIELDS[name] ?? []) {
     const problem = pathProblem(input?.[field], { cwd, roots })
     if (problem) return { allow: false, reason: `Blocked: ${problem}.` }
+  }
+  // A glob is a path too: an absolute one, or one that climbs, would list
+  // folders the path check above never sees.
+  const glob = name === 'Glob' ? input?.pattern : name === 'Grep' ? input?.glob : null
+  if (typeof glob === 'string' && /\.\.|[a-z]:|(^|[{,(|!])\s*[\\/~]/i.test(glob)) {
+    return { allow: false, reason: 'Blocked: that pattern is outside the folders Necmi may use.' }
   }
   if (name === 'WebFetch') {
     // The bridge's own fetches refuse the LAN and cloud metadata; the built-in

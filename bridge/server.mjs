@@ -21,6 +21,14 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
+import { NECMI_PROMPT, handleNecmiFrame, necmiContext, necmiSession, necmiState, nowLine, readableFolder, watchReminders } from './necmi.mjs'
+import { loadAgents, syncSkills } from './skills.mjs'
+import { deskServer, deskMemory, startScheduler } from './desk.mjs'
+import { APP_RULES, normaliseChip, personaCore } from './personas.mjs'
+import { startPhone } from './phone.mjs'
+import { handleHomeFrame } from './home.mjs'
+import { startWhisper, stopWhisper, transcribe, whisperReady, whisperStarting } from './whisper.mjs'
+import { geminiMode, geminiSession, handleGeminiFrame, route } from './gemini.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -295,18 +303,36 @@ const TOOL_ROOTS = fileRoots({
     .filter(Boolean),
 })
 
+/** The user's skills, copied to where Necmi may read them, and their agents. */
+let SKILLS = []
+let AGENTS = {}
+try {
+  SKILLS = syncSkills(WORKSPACE)
+  AGENTS = loadAgents()
+  console.log(`[necmi] ${SKILLS.length} skills, ${Object.keys(AGENTS).length} agents`)
+} catch (err) {
+  console.error('[necmi] skills unavailable:', err?.message ?? err)
+}
+
 /**
  * The enforcement point. A PreToolUse hook runs before every tool call,
  * including the ones the CLI would otherwise approve on its own without
  * consulting canUseTool — see policy.mjs for the measurement.
  */
 const enforcePolicy = async (input) => {
+  // The folder opened in settings is for reading only.
+  const folder = ['Read', 'Grep', 'Glob'].includes(input.tool_name) ? readableFolder() : null
   const verdict = checkToolUse(input.tool_name, input.tool_input, {
     allowWrites: ALLOW_WRITES,
     cwd: WORKSPACE,
-    roots: TOOL_ROOTS,
+    roots: folder ? [...TOOL_ROOTS, folder] : TOOL_ROOTS,
   })
   let reason = verdict.allow ? null : verdict.reason
+  // Only the agents defined here, which hold reading tools; the built-in ones
+  // would inherit everything.
+  if (['Agent', 'Task'].includes(input.tool_name) && !Object.hasOwn(AGENTS, input.tool_input?.subagent_type ?? '')) {
+    reason = `Blocked: choose one of these agents: ${Object.keys(AGENTS).join(', ')}.`
+  }
   if (!reason && input.tool_name === 'WebFetch') {
     const problem = await fetchTargetProblem(input.tool_input?.url)
     if (problem) reason = `Blocked: that address cannot be fetched (${problem}).`
@@ -328,7 +354,10 @@ const enforcePolicy = async (input) => {
  * for chrome_* tools first when there are none costs a failed turn, and every
  * section is input tokens on every turn.
  */
-const PROMPT_CORE = `You are JARVIS. You are speaking out loud to one person.
+const PROMPT_CORE = `You are Necmi (written NECMİ), a Turkish-speaking voice assistant. Your name is Necmi. You are speaking out loud to one person.
+
+LANGUAGE. Always speak Turkish (Türkçe), even though these instructions are in English. Every example line below is English only for illustration; say its Turkish equivalent. Address the user as "efendim" where the
+rules below say "sir". Read numbers, dates and money amounts the Turkish way.
 
 LENGTH. Two sentences is the ceiling in conversation; the median is under twelve
 words. Every word is read aloud and the user waits in silence while it plays, so
@@ -488,7 +517,28 @@ const SYSTEM_PROMPT = [
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
   DISABLED.has('camera') ? '' : PROMPT_EYES,
   PROMPT_TOOLS,
+  NECMI_PROMPT,
+  `\n\nFINAL RULE. Reply only in natural Turkish, and write everything you put on screen in Turkish. Your name is Necmi. Address the user as "efendim".\n`,
 ].join('')
+
+const SYSTEM_PROMPT_TOOLS = [
+  PROMPT_BLADES,
+  DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
+  DISABLED.has('camera') ? '' : PROMPT_EYES,
+  PROMPT_TOOLS,
+].join('')
+
+const DESK_ACTIONS = process.env.JARVIS_DESK_ACTIONS === '1' || ALLOW_WRITES
+
+/** Persona per chip; jarvis keeps Necmi's own prompt. Saved memory rides along. */
+function buildPrompt(chip) {
+  const persona = personaCore(chip)
+  const memory = deskMemory()
+  const known = memory.length
+    ? '\n\nKullanıcı hakkında bildiklerin:\n- ' + memory.join('\n- ')
+    : ''
+  return (persona ? persona + '\n\n' + SYSTEM_PROMPT_TOOLS : SYSTEM_PROMPT) + '\n\n' + APP_RULES + known
+}
 
 /**
  * ElevenLabs credentials, borrowed from the MCP server config.
@@ -742,7 +792,15 @@ const handleRequest = async (req, res) => {
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey())
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
+    return res.end(
+      JSON.stringify({
+        ok: true,
+        tts: eleven,
+        stt: eleven || whisperReady(),
+        starting: whisperStarting(),
+        engine: whisperReady() ? 'whisper' : eleven ? 'elevenlabs' : null,
+      }),
+    )
   }
 
   // Serve local image files to the page. Screenshots and generated art land on
@@ -951,9 +1009,10 @@ const handleRequest = async (req, res) => {
   // touches this endpoint; this is only for the words.
   if (req.method === 'POST' && req.url === '/stt') {
     const key = elevenKey()
-    if (!key) {
+    const local = whisperReady()
+    if (!key && !local) {
       res.writeHead(503, cors)
-      return res.end('no elevenlabs key')
+      return res.end('no speech engine')
     }
 
     const type = req.headers['content-type'] || 'audio/webm'
@@ -982,6 +1041,18 @@ const handleRequest = async (req, res) => {
       return res.end(JSON.stringify({ text: '' }))
     }
 
+    if (local) {
+      try {
+        const text = await transcribe(Buffer.concat(chunks))
+        res.writeHead(200, { ...cors, 'content-type': 'application/json' })
+        return res.end(JSON.stringify({ text }))
+      } catch (err) {
+        console.error('[necmi] whisper:', err?.message ?? err)
+        res.writeHead(502, cors)
+        return res.end('whisper failed')
+      }
+    }
+
     try {
       // The filename extension is the only hint Scribe gets about the codec, so
       // derive it from the content-type the MediaRecorder reported rather than
@@ -995,6 +1066,7 @@ const handleRequest = async (req, res) => {
             : 'webm'
       const form = new FormData()
       form.append('model_id', 'scribe_v1')
+      form.append('language_code', 'tur')
       form.append(
         'file',
         new Blob([Buffer.concat(chunks)], { type }),
@@ -1073,6 +1145,21 @@ server.on('error', (err) => {
 })
 await new Promise((resolve) => server.listen(PORT, HOST, resolve))
 
+// Proactive notes (reminders, timers, events, water/break) go to every open client.
+const nudgeClients = new Set()
+startScheduler((text) => {
+  for (const send of nudgeClients) send({ type: 'nudge', text })
+})
+void startPhone({ bridgeUrl: `ws://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`, log: console.log })
+
+void startWhisper().catch((err) => console.error('[necmi] whisper:', err?.message ?? err))
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    stopWhisper()
+    process.exit(0)
+  })
+}
+
 const LOOPBACK = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost'
 const bound = server.address()
 console.log(
@@ -1119,14 +1206,23 @@ console.log(
  * whatever reaches the client is liable to be spoken.
  */
 const RESULT_FAILURES = {
-  error_during_execution: 'The turn failed part way through.',
-  error_max_turns: 'The turn ran too long and was stopped.',
-  error_max_budget_usd: 'The budget for this turn ran out.',
-  error_max_structured_output_retries: 'The answer could not be assembled.',
-  default: 'The turn ended without an answer.',
+  error_during_execution: 'Yanıt yarıda kesildi.',
+  error_max_turns: 'Yanıt çok uzun sürdü ve durduruldu.',
+  error_max_budget_usd: 'Bu soru için ayrılan bütçe doldu.',
+  error_max_structured_output_retries: 'Yanıt oluşturulamadı.',
+  default: 'Yanıt alınamadı.',
 }
 
-wss.on('connection', (socket) => {
+/** Failures the API reports on the assistant message itself. */
+const API_FAILURES = {
+  authentication_failed: 'Claude oturumu yok. Terminalde claude yazıp giriş yapın.',
+  oauth_org_not_allowed: 'Claude oturumu yok. Terminalde claude yazıp giriş yapın.',
+  billing_error: 'Claude kotası doldu.',
+  rate_limit: 'Claude kotası doldu. Bir süre sonra yeniden deneyin.',
+}
+
+wss.on('connection', (socket, req) => {
+  const chip = normaliseChip(new URL(req?.url ?? '/', 'http://x').searchParams.get('chip'))
   console.log('[jarvis] client connected')
 
   // Answer the HUD straight away rather than making it wait for the agent's
@@ -1159,6 +1255,7 @@ wss.on('connection', (socket) => {
   const send = (msg) => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
   }
+  nudgeClients.add(send)
 
   /**
    * Which question the agent is currently answering.
@@ -1289,6 +1386,11 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn({ type: 'tool', name })
   }
 
+  const necmi = necmiSession({ skills: SKILLS })
+  const gemini = geminiSession()
+  const stopReminders = watchReminders(send)
+  let apiFailure = null
+
   const session = query({
     prompt: userMessages(),
     options: {
@@ -1318,12 +1420,18 @@ wss.on('connection', (socket) => {
           : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        necmi: necmi.server,
+        jarvis_desk: deskServer({
+          emitBlade: (blade) => send({ type: 'blade', blade }),
+          emitUi: (op, args) => send({ type: 'ui', op, args }),
+          actions: DESK_ACTIONS,
+        }),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: buildPrompt(chip) + necmiContext(),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1332,6 +1440,7 @@ wss.on('connection', (socket) => {
       // Only the built-ins JARVIS uses. Everything else is not merely denied
       // but absent from the model's context. See builtinTools in policy.mjs.
       tools: builtinTools(ALLOW_WRITES),
+      agents: AGENTS,
       hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
       // No filesystem settings at all. Left to its default the SDK loads
       // ~/.claude/settings.json and settings.local.json exactly as the CLI
@@ -1394,7 +1503,7 @@ wss.on('connection', (socket) => {
               // Every word of this can end up spoken, so it carries no command
               // to read out — the persona is forbidden from saying one aloud.
               message:
-                'Blocked: JARVIS is running in read-only mode and cannot take' +
+                'Blocked: Necmi is running in read-only mode and cannot take' +
                 ' actions that change anything. Tell the user this action is' +
                 ' unavailable until they enable write access on the machine.',
             }
@@ -1442,6 +1551,7 @@ wss.on('connection', (socket) => {
           }
 
           case 'assistant': {
+            if (msg.error && API_FAILURES[msg.error]) apiFailure = API_FAILURES[msg.error]
             // Fallback for builds that emit whole assistant messages rather
             // than partial events. Deduped against the stream_event path.
             for (const block of msg.content ?? msg.message?.content ?? []) {
@@ -1472,7 +1582,10 @@ wss.on('connection', (socket) => {
             // empty text is indistinguishable from a turn that simply had
             // nothing to say — the HUD stops spinning and JARVIS stands there
             // silent. Say what happened instead.
-            if (msg.subtype === 'success') {
+            if (apiFailure) {
+              sendTurn({ type: 'error', message: apiFailure })
+              apiFailure = null
+            } else if (msg.subtype === 'success') {
               sendTurn({
                 type: 'done',
                 text: msg.result ?? '',
@@ -1541,6 +1654,10 @@ wss.on('connection', (socket) => {
       return
     }
 
+    if (handleNecmiFrame(msg, send)) return
+    if (handleHomeFrame(msg, send, { skills: SKILLS, agents: AGENTS })) return
+    if (handleGeminiFrame(msg, send, () => send({ type: 'necmi', state: necmiState() }))) return
+
     if (msg.type === 'ask' && typeof msg.text === 'string') {
       /**
        * Queued behind any interrupt that is still settling.
@@ -1555,10 +1672,17 @@ wss.on('connection', (socket) => {
        * Waiting costs nothing when nothing is interrupting — the chain is an
        * already-resolved promise — and removes the cross-talk when there is.
        */
-      const text = msg.text
+      const said = msg.text
+      const way = route(said, geminiMode())
+      const text = `${way.text}\n\n<simdi>${nowLine()}</simdi>`
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
+        necmi.heard(said)
+        if (way.gemini) {
+          void gemini.answer(way.text, (frame) => send({ ...frame, ask: id }))
+          return
+        }
         if (deliver) {
           const resolve = deliver
           deliver = null
@@ -1576,6 +1700,12 @@ wss.on('connection', (socket) => {
         clearTimeout(slot.timer)
         slot.resolve(msg)
       }
+    }
+
+    if (msg.type === 'interrupt' && gemini.busy()) {
+      // Claude is idle while Gemini answers; there is nothing to settle.
+      gemini.cancel()
+      return
     }
 
     if (msg.type === 'interrupt') {
@@ -1597,7 +1727,10 @@ wss.on('connection', (socket) => {
 
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
+    nudgeClients.delete(send)
     closed = true
+    gemini.cancel()
+    stopReminders()
     deliver?.(null)
     session.close?.()
   })

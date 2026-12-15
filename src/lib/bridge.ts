@@ -34,7 +34,55 @@ type Frame = {
   mode?: string
   seconds?: number
   when?: string
+  state?: NecmiState
+  source?: string
   servers?: Array<string | { name?: string }>
+}
+
+/** What the settings panel shows; kept by the bridge. */
+export type NecmiState = {
+  settings: { userName: string; location: string; folder: string }
+  gemini: { mode: 'claude' | 'gemini'; model: string; hasKey: boolean }
+  facts: { id: string; text: string }[]
+  contacts: { id: string; name: string; phone: string }[]
+}
+
+let onNecmi: ((s: NecmiState) => void) | null = null
+export function watchNecmi(fn: (s: NecmiState) => void): () => void {
+  onNecmi = fn
+  return () => {
+    if (onNecmi === fn) onNecmi = null
+  }
+}
+
+/** What came of saving or trying the Gemini key. */
+let onGeminiNote: ((text: string) => void) | null = null
+export function watchGeminiNote(fn: (text: string) => void): () => void {
+  onGeminiNote = fn
+  return () => {
+    if (onGeminiNote === fn) onGeminiNote = null
+  }
+}
+
+let onFolderNote: ((text: string) => void) | null = null
+export function watchFolderNote(fn: (text: string) => void): () => void {
+  onFolderNote = fn
+  return () => {
+    if (onFolderNote === fn) onFolderNote = null
+  }
+}
+
+/** Reminders repeat until acknowledged, so the handler must expect repeats. */
+let onReminder: ((id: string, text: string) => void) | null = null
+export function watchReminders(fn: (id: string, text: string) => void): void {
+  onReminder = fn
+}
+
+/** Fire-and-forget. False when there is no bridge to hear it. */
+export function sendFrame(frame: Record<string, unknown>): boolean {
+  if (socket?.readyState !== WebSocket.OPEN) return false
+  socket.send(JSON.stringify(frame))
+  return true
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -116,6 +164,63 @@ export function watchConnection(fn: (state: ConnectionState) => void) {
 
 export function isConnected(): boolean {
   return socket?.readyState === WebSocket.OPEN
+}
+
+// ---------------------------------------------------------------------------
+// AI chips
+// ---------------------------------------------------------------------------
+
+export type ChipId = 'jarvis' | 'friday' | 'ultron'
+const CHIP_IDS: readonly ChipId[] = ['jarvis', 'friday', 'ultron']
+const CHIP_KEY = 'necmi.chip'
+
+export function getChip(): ChipId {
+  try {
+    const v = localStorage.getItem(CHIP_KEY)
+    if (v && (CHIP_IDS as readonly string[]).includes(v)) return v as ChipId
+  } catch {
+    /* storage unavailable */
+  }
+  return 'jarvis'
+}
+
+/** Set while we redial on purpose for a chip switch, so neither the drop nor
+ *  the re-open is reported as a lost/reconnected connection. */
+let deliberateClose = false
+
+let onNudge: ((text: string) => void) | null = null
+/** Proactive notes the bridge volunteers ("Sistem notu"), outside any turn. */
+export function watchNudge(fn: (text: string) => void) {
+  onNudge = fn
+}
+
+let onChipChange: ((chip: ChipId) => void) | null = null
+export function watchChip(fn: (chip: ChipId) => void) {
+  onChipChange = fn
+}
+
+/** Switch chip: store it and redial. The session on the bridge is per socket,
+ *  so the conversation context resets. */
+export function setChip(id: ChipId): void {
+  if (!(CHIP_IDS as readonly string[]).includes(id)) return
+  if (id === getChip()) return
+  try {
+    localStorage.setItem(CHIP_KEY, id)
+  } catch {
+    /* storage unavailable */
+  }
+  onChipChange?.(id)
+  if (pending) cancel()
+  clearTimeout(reconnectTimer)
+  attempt = 0
+  const old = socket
+  deliberateClose = true
+  if (old) {
+    socket = null
+    old.close()
+  }
+  connecting = null
+  void connect().catch(() => {})
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +308,18 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'nudge' && msg.text) {
+      onNudge?.(msg.text)
+    } else if (msg.type === 'necmi' && msg.state) {
+      onNecmi?.(msg.state)
+    } else if (msg.type === 'gemini' && msg.text) {
+      onGeminiNote?.(msg.text)
+    } else if (msg.type === 'home') {
+      window.dispatchEvent(new CustomEvent('necmi:home', { detail: msg }))
+    } else if (msg.type === 'folder' && msg.text) {
+      onFolderNote?.(msg.text)
+    } else if (msg.type === 'reminder' && msg.id && msg.text) {
+      onReminder?.(msg.id, msg.text)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.
@@ -218,7 +335,7 @@ function connect(): Promise<WebSocket> {
   firstReady = deferred()
 
   connecting = new Promise<WebSocket>((resolve, reject) => {
-    const ws = new WebSocket(BRIDGE_WS_URL)
+    const ws = new WebSocket(`${BRIDGE_WS_URL}${BRIDGE_WS_URL.includes("?") ? "&" : "?"}chip=${getChip()}`)
     let settled = false
 
     /**
@@ -238,7 +355,7 @@ function connect(): Promise<WebSocket> {
 
     const timer = setTimeout(() => {
       ws.close()
-      settle(new Error('Bridge not responding — is `npm run bridge` running?'))
+      settle(new Error('Necmi sunucusu yanıt vermiyor. Uygulamayı kapatıp yeniden açın.'))
     }, 6000)
 
     ws.onopen = () => {
@@ -246,7 +363,8 @@ function connect(): Promise<WebSocket> {
       attempt = 0
       dispatch(ws)
       settle(null)
-      onConnection?.(everConnected ? 'reconnected' : 'open')
+      if (deliberateClose) deliberateClose = false
+      else onConnection?.(everConnected ? 'reconnected' : 'open')
       everConnected = true
     }
     ws.onerror = () => {
@@ -265,17 +383,15 @@ function connect(): Promise<WebSocket> {
        */
       settle(
         new Error(
-          `Cannot reach the bridge at ${BRIDGE_WS_URL}. Either it is not ` +
-            'running (start it with `npm start`), or this page is on a port it ' +
-            `refuses — it accepts localhost:5173-5199 and 4173-4199, and this ` +
-            `page is on ${location.port || '80'}.`,
+          `Necmi sunucusuna ulaşılamıyor (${BRIDGE_WS_URL}). Ya çalışmıyor ya da ` +
+            `bu sayfanın bağlantı noktası (${location.port || '80'}) kabul edilmiyor.`,
         ),
       )
     }
     ws.onclose = () => {
       // A close before open is just a failed dial; after open it's a lost
       // session, and the two want different handling.
-      settle(new Error('The bridge closed the connection.'))
+      settle(new Error('Sunucu bağlantıyı kapattı.'))
       if (socket === ws) {
         socket = null
         onConnection?.('lost')
@@ -398,7 +514,7 @@ export async function ask(
     const arm = () => {
       clearTimeout(timer)
       timer = window.setTimeout(() => {
-        fail(new Error('The bridge went quiet — that turn was lost, sir.'))
+        fail(new Error('Bağlantı sustu, bu soru kayboldu efendim.'))
       }, IDLE_TIMEOUT_MS)
     }
 
@@ -434,6 +550,10 @@ export async function ask(
             handlers.onText(msg.delta ?? '')
             break
 
+          case 'source':
+            if (msg.source === 'gemini') handlers.onSource?.('gemini')
+            break
+
           case 'tool':
             if (!msg.name) break
             tools.push(msg.name)
@@ -445,7 +565,7 @@ export async function ask(
             break
 
           case 'error':
-            fail(new Error(msg.message ?? 'The bridge reported an error.'))
+            fail(new Error(msg.message ?? 'Sunucu bir hata bildirdi.'))
             break
         }
       } catch (err) {
@@ -454,10 +574,10 @@ export async function ask(
     }
 
     const onClose = () => {
-      fail(new Error('The bridge disconnected mid-answer — that session is gone.'))
+      fail(new Error('Bağlantı yanıt sırasında koptu.'))
     }
     const onError = () => {
-      fail(new Error('The connection to the bridge failed.'))
+      fail(new Error('Sunucuya bağlanılamadı.'))
     }
 
     pending = { finish }

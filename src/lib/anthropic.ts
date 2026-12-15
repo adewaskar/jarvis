@@ -15,6 +15,8 @@ const client = new Anthropic({
 export type Msg = Anthropic.Beta.BetaMessageParam
 
 export type AskHandlers = {
+  /** Someone other than Claude is answering this one. */
+  onSource?: (source: 'gemini') => void
   /** Fires for each chunk of the spoken answer. */
   onText: (delta: string) => void
   /** Fires when Claude starts running a remote tool. */
@@ -141,17 +143,17 @@ export async function ask(
       // App speaks the deltas; the returned text only feeds history, so a line
       // that is merely returned is a line nobody ever hears.
       if (final.stop_reason === 'refusal') {
-        const line = "I can't help with that one, sir."
+        const line = 'Bu konuda yardımcı olamıyorum efendim.'
         handlers.onText(line)
         return { text: line, tools: usedTools }
       }
 
       if (final.stop_reason === 'max_tokens') {
-        const line = ' There is more, if you want it.'
+        const line = ' İsterseniz devamı da var.'
         handlers.onText(line)
         text += line
       } else if (final.stop_reason === 'pause_turn') {
-        const line = ' That is taking longer than it should, sir. Ask me again.'
+        const line = ' Bu beklenenden uzun sürüyor efendim. Lütfen tekrar sorun.'
         handlers.onText(line)
         text += line
       }
