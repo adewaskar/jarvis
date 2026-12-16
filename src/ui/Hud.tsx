@@ -157,6 +157,7 @@ export function Hud() {
   const voice = useStore((s) => s.voice)
   const bootNote = useStore((s) => s.bootNote)
   const gestures = useStore((s) => s.gestures)
+  const micMuted = useStore((s) => s.micMuted)
   const looking = useStore((s) => s.looking)
   const ui = useStore((s) => s.ui)
 
@@ -312,7 +313,7 @@ export function Hud() {
 
       <footer className="hud-bottom">
         <span className="hint">
-          say <b>“hey jarvis”</b> · <kbd>Space</kbd> to talk · <kbd>G</kbd> hands
+          say <b>“hey jarvis”</b> · <kbd>Space</kbd> to talk · <kbd>F</kbd> {micMuted ? 'unmute' : 'mute'} · <kbd>G</kbd> hands · <kbd>A</kbd> log
           {voice && (
             <>
               {' · '}
@@ -334,6 +335,9 @@ export function Hud() {
         <div className="hands-live">
           {looking ? `LOOKING — ${looking.toUpperCase()}` : 'CAMERA ON · G TO STOP'}
         </div>
+      )}
+      {micMuted && (
+        <div className="hands-live mic-muted">MIC MUTED · F TO UNMUTE</div>
       )}
       <GestureGuide live={gestures} />
     </div>

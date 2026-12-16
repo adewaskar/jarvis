@@ -1541,6 +1541,54 @@ kbd {
 .diag-k { color: #6d8886; }
 .diag-v { color: #cfe6e3; overflow-wrap: anywhere; }
 .diag-ok { color: #3ef2a8; }
+
+/* The live log (A). The diagnostics frame, mirrored to the left so both can be
+   open at once, and wider: log lines are sentences, not values. */
+.logpanel {
+  right: auto;
+  left: 1rem;
+  /* Unlike the diagnostics panel it inherits from, this one is used: it is
+     scrolled and has a button. Above the HUD chrome so clicks reach it. */
+  pointer-events: auto;
+  z-index: 90;
+  width: min(38rem, calc(100vw - 2rem));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.logpanel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.logpanel-clear {
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  color: #6d8886;
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  padding: 0 0.45rem;
+  cursor: pointer;
+}
+.logpanel-clear:hover { color: var(--accent, #19d8d2); border-color: var(--accent, #19d8d2); }
+.logpanel-body {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 0.4rem;
+}
+.logpanel-line {
+  display: grid;
+  grid-template-columns: 4.6rem 3.2rem 1fr;
+  gap: 0.5rem;
+}
+.logpanel-src { color: #6d8886; letter-spacing: 0.12em; }
+.logpanel-text { color: #cfe6e3; overflow-wrap: anywhere; white-space: pre-wrap; }
+.logpanel-warn .logpanel-text, .logpanel-warn { color: #ffb347; }
+.logpanel-error .logpanel-text { color: #ff6b6b; }
 .diag-bad { color: #ff6b6b; }
 
 /* ------------------------------------------------------------------ blades */
@@ -1809,6 +1857,10 @@ kbd {
   background: #ff4d4d;
   box-shadow: 0 0 8px #ff4d4d;
   animation: handsPulse 1.6s ease-in-out infinite;
+}
+/* Sits under the camera light when both are on. */
+.mic-muted {
+  top: 40px;
 }
 @keyframes handsPulse {
   0%, 100% { opacity: 1 }

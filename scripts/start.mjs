@@ -6,8 +6,8 @@
  * both as children, tags their output so you can tell them apart, and shuts
  * them down together on Ctrl-C — no extra dependency, just Node.
  *
- * Pass --writes to allow JARVIS to take real actions (drive the phone, the
- * browser, send things): `npm start -- --writes`.
+ * JARVIS may take real actions (drive the phone, the browser, send things) by
+ * default. Pass --read-only to start it without them: `npm start -- --read-only`.
  */
 
 import { spawn } from 'node:child_process'
@@ -44,7 +44,7 @@ function vendorWasm() {
   }
 }
 
-const writes = process.argv.includes('--writes')
+const writes = !process.argv.includes('--read-only')
 
 // A dim label per process, so the interleaved logs stay readable.
 const paint = (tag, colour) => (line) =>
@@ -105,13 +105,18 @@ process.on('SIGTERM', () => shutdown(0))
  * without widening what the bridge trusts by default.
  */
 const port = process.env.PORT
-const bridgeEnv = writes ? { JARVIS_ALLOW_WRITES: '1' } : {}
+// Set either way: --read-only must also beat a JARVIS_ALLOW_WRITES=1 that the
+// shell already exports, or the flag would promise a safety it does not give.
+const bridgeEnv = { JARVIS_ALLOW_WRITES: writes ? '1' : '0' }
 if (port) {
   bridgeEnv.JARVIS_ALLOWED_ORIGINS = `http://localhost:${port},http://127.0.0.1:${port}`
   console.log(`  serving the face on port ${port}; the bridge will accept it.\n`)
 }
 
 vendorWasm()
+// The desktop launcher starts the face on its own when the bridge is already
+// up; --prepare gives it the same hand-tracking files without starting anything.
+if (process.argv.includes('--prepare')) process.exit(0)
 
 console.log('\nJ.A.R.V.I.S. starting — the brain and the face.\n')
 run('bridge', 'node', ['bridge/server.mjs'], '36', bridgeEnv)

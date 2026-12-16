@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { useStore, type OrbitObject } from '../store'
-import { BRIDGE_HTTP_URL } from '../config'
+import { fileUrl, localPath } from '../lib/localPath'
 
 /**
  * Images revolving around the reactor.
@@ -22,16 +22,6 @@ import { BRIDGE_HTTP_URL } from '../config'
  * until the list genuinely changes.
  */
 
-/**
- * Paths that are genuinely on this machine's disk, as opposed to app-relative
- * URLs that happen to start with a slash. Mirrors the same test in
- * src/ui/Panels.tsx — the two cannot share it without one of them importing a
- * DOM component into the scene or the other way round, and the list of root
- * directories is the sort of thing that should be changed in both places
- * deliberately anyway.
- */
-const DISK_PATH =
-  /^\/(Users|home|root|Volumes|Applications|System|Library|private|tmp|var|opt|mnt|media|srv|data)\//
 
 /**
  * A page served over http cannot load `file:///…`, and everything interesting
@@ -41,9 +31,8 @@ const DISK_PATH =
  * rest.
  */
 function resolveSrc(src: string): string {
-  const path = src.replace(/^file:\/\//, '')
-  if (!DISK_PATH.test(path)) return src
-  return `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`
+  const path = localPath(src)
+  return path ? fileUrl(path) : src
 }
 
 type Entry = {

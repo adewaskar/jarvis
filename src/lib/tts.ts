@@ -7,7 +7,7 @@ import {
   BRIDGE_HTTP_URL,
 } from '../config'
 import * as kokoro from './kokoro'
-import { caps } from './capabilities'
+import { caps, cloudRefused } from './capabilities'
 
 /**
  * Speech output.
@@ -51,7 +51,7 @@ let recentUntil = 0
 
 /** Recognition lags the speakers by a few hundred milliseconds, so a sentence
  *  keeps arriving at the microphone well after it has finished playing. */
-const ECHO_TAIL_MS = 1800
+const ECHO_TAIL_MS = 2500
 
 /**
  * Why you cannot hear him.
@@ -62,7 +62,7 @@ const ECHO_TAIL_MS = 1800
  * indistinguishable. This tells them apart at a glance.
  */
 export const diag = {
-  engine: 'system' as 'system' | 'kokoro' | 'elevenlabs',
+  engine: 'system' as 'system' | 'kokoro' | 'elevenlabs' | 'piper',
   /** Utterances handed to an engine — the OS voice or an audio element. */
   spoken: 0,
   /**
@@ -162,46 +162,100 @@ const MAX_UNSPOKEN = 220
 // Voice selection
 // ---------------------------------------------------------------------------
 
-const VOICE_PREF_KEY = 'jarvis.voice'
+// Renamed when the default became a female voice, so a male voice picked
+// with V under the old ranking does not keep overriding it.
+const VOICE_PREF_KEY = 'jarvis.voice.v2'
 
 /**
- * Rank installed voices by how close they are to the character: a British
- * male, low and level, not a novelty voice.
- *
- * The big win on macOS is the Enhanced/Premium variant of Daniel. The stock
- * "Daniel" is a compact voice from a decade ago and sounds it; the Enhanced
- * download is free (System Settings → Accessibility → Spoken Content → System
- * Voice → Manage Voices) and once installed it appears here automatically.
+ * Rank installed English voices for the character: a female voice, clear and
+ * level, not a novelty voice. Dutch sentences get their own voice, picked by
+ * dutchVoice() below.
  */
 function score(v: SpeechSynthesisVoice): number {
   const n = v.name.toLowerCase()
   let s = 0
 
-  // The macOS British male, and the closest thing to the character available
-  // without leaving the machine.
-  if (n.startsWith('daniel')) s += 100
-  else if (n.includes('google uk english male')) s += 85
-  else if (/\b(oliver|arthur|jamie|malcolm)\b/.test(n)) s += 80
-  // Newer macOS en-GB male voices — casual, but serviceable.
-  else if (/\b(reed|rocko|eddy)\b/.test(n)) s += 40
+  if (n.includes('google uk english female')) s += 100
+  else if (/\b(serena|kate|fiona|moira|tessa|libby|sonia|hazel|susan)\b/.test(n)) s += 85
+  else if (/\b(zira|samantha|karen|allison|ava|aria|jenny)\b/.test(n)) s += 70
+  else if (n.includes('google us english')) s += 60
 
   // Higher-quality variants of whatever matched above.
-  if (n.includes('premium')) s += 30
+  if (n.includes('premium') || n.includes('natural')) s += 30
   else if (n.includes('enhanced')) s += 20
 
   if (/en[-_]gb/i.test(v.lang)) s += 25
   else if (/^en/i.test(v.lang)) s += 5
 
-  // Voices that clearly aren't a butler.
+  // Voices that clearly aren't an assistant.
   if (/grandma|grandpa|bubbles|jester|bells|boing|whisper|zarvox|superstar|trinoids|wobble|bahh|organ|cellos|bad news|good news/.test(n)) {
     s -= 200
   }
-  // Female-presenting names across the English sets.
-  if (/\b(flo|sandy|shelley|kate|serena|fiona|moira|karen|tessa|samantha|zoe|allison|ava|susan)\b/.test(n)) {
+  // Male-presenting names across the English sets.
+  if (/\b(daniel|oliver|arthur|jamie|malcolm|reed|rocko|eddy|david|mark|george|ryan|guy|male)\b/.test(n)) {
     s -= 60
   }
 
   return s
+}
+
+/**
+ * The voice for Dutch sentences: Belgian Dutch first, then a female Dutch
+ * voice (Chrome ships "Google Nederlands"), then any Dutch voice at all.
+ */
+let cachedDutch: SpeechSynthesisVoice | null | undefined
+function dutchVoice(): SpeechSynthesisVoice | null {
+  if (cachedDutch !== undefined) return cachedDutch
+  const nl = speechSynthesis.getVoices().filter((v) => /^nl/i.test(v.lang))
+  if (!nl.length) return null
+  const male = /\b(frank|maarten|arnaud|male)\b/i
+  cachedDutch =
+    nl.find((v) => /nl[-_]be/i.test(v.lang) && !male.test(v.name)) ??
+    nl.find((v) => /google/i.test(v.name)) ??
+    nl.find((v) => !male.test(v.name)) ??
+    nl[0]
+  return cachedDutch
+}
+
+const NL_WORDS = new Set('de het een en ik je jij u niet wat hoe van op met dat dit zijn is er te voor maar ook nog wel naar bij uw meneer mevrouw heb hebt heeft kan kunt wordt zal graag goed dag'.split(' '))
+const EN_WORDS = new Set('the a an and i you not what how of on with that this are is there to for but also still well at by your sir have has can will would good day it'.split(' '))
+
+/**
+ * Common short words of the languages most likely to turn up that have no
+ * local voice. Only positive evidence makes a sentence 'other': plenty of
+ * perfectly English sentences ("Docker containers restarted successfully.")
+ * contain none of the common English words either.
+ */
+const OTHER_WORDS = new Set(
+  ('der die das und ist nicht ich du sie wir mit auf für ein eine wie geht dir ' +
+    'le la les et est pas je tu vous nous avec pour une des du ' +
+    'el los las y es no yo con para por una del que').split(' '),
+)
+
+/** The language a sentence is in, as far as the local voices care: nl, en, or
+ *  'other' when another language's common words outnumber both. */
+export function speechLangOf(text: string): 'nl' | 'en' | 'other' {
+  let nl = 0
+  let en = 0
+  let other = 0
+  for (const w of text.toLowerCase().match(/[a-zà-ÿ']+/g) ?? []) {
+    if (NL_WORDS.has(w)) nl++
+    if (EN_WORDS.has(w)) en++
+    if (OTHER_WORDS.has(w)) other++
+  }
+  if (other >= 2 && other > nl && other > en) return 'other'
+  return nl > en ? 'nl' : 'en'
+}
+
+/** Whether a sentence reads as Dutch, by counting common short words. */
+export function looksDutch(text: string): boolean {
+  let nl = 0
+  let en = 0
+  for (const w of text.toLowerCase().match(/[a-zà-ÿ']+/g) ?? []) {
+    if (NL_WORDS.has(w)) nl++
+    if (EN_WORDS.has(w)) en++
+  }
+  return nl > en
 }
 
 /** Only voices that scored on a name match, not merely on being English —
@@ -244,7 +298,10 @@ function pickVoice(): SpeechSynthesisVoice | null {
  *  always naming a speechSynthesis voice that a cloud or neural engine has
  *  quietly replaced. */
 export function currentVoiceName(): string {
-  if (USE_ELEVENLABS || caps().tts) return 'ElevenLabs'
+  if (caps().tts) return caps().ttsEngine === 'piper' ? 'Piper' : 'ElevenLabs'
+  // Not when the bridge has it switched off: the direct path is blocked then,
+  // and the browser voice is what actually speaks.
+  if (!cloudRefused() && !caps().elevenlabsOff && USE_ELEVENLABS) return 'ElevenLabs'
   if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
     return KOKORO_VOICE.replace(/^bm_/, '')
   }
@@ -268,6 +325,7 @@ export function cycleVoice(): string {
 if (typeof speechSynthesis !== 'undefined') {
   speechSynthesis.addEventListener('voiceschanged', () => {
     cachedVoice = undefined
+    cachedDutch = undefined
     pickVoice()
   })
   pickVoice()
@@ -378,13 +436,13 @@ export function createSpeaker(): Speaker {
     // premium path automatic with no flag to set. It falls back to the browser
     // voice on any failure, so a student without a key still hears him speak.
     // `nativeBroken` latches on once the system voice has proved unusable.
-    if (USE_ELEVENLABS || caps().tts || nativeBroken) {
+    if (caps().tts || (!cloudRefused() && (USE_ELEVENLABS || nativeBroken))) {
       // Recorded at the moment the tier is chosen rather than only when the
       // native voice latches over. Without this the panel reported 'system'
       // for a session that had spoken every one of its sentences through
       // ElevenLabs, which makes the one field naming the engine useless
       // exactly when you are trying to work out which engine is at fault.
-      diag.engine = 'elevenlabs'
+      diag.engine = caps().ttsEngine === 'piper' ? 'piper' : 'elevenlabs'
       return fetchCloudAudio(text).catch(() => null)
     }
     if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
@@ -475,17 +533,16 @@ export function createSpeaker(): Speaker {
       speechSynthesis.resume()
 
       const u = new SpeechSynthesisUtterance(text)
-      const voice = pickVoice()
+      const voice = (looksDutch(text) && dutchVoice()) || pickVoice()
       if (voice) u.voice = voice
       u.lang = voice?.lang ?? 'en-GB'
       // Deliberate, and deliberately invariant — the character's pace does not
       // change with stakes, and that steadiness is most of the effect. This
       // lands around 130 wpm, below the median for film dialogue.
       u.rate = 0.92
-      // Mid-baritone, and *not* pushed lower for gravitas. The voice is
-      // clarity-weighted rather than chest-weighted; dropping it further reads
-      // as a film-trailer voiceover, which is the wrong character entirely.
-      u.pitch = 0.95
+      // The voice's own pitch. Pushing it lower for gravitas reads as a
+      // film-trailer voiceover, which is the wrong character entirely.
+      u.pitch = 1
 
       // speechSynthesis exposes no amplitude, so drive the reactor from a
       // synthetic envelope. It only has to look like speech, not match it.
@@ -591,7 +648,10 @@ export function createSpeaker(): Speaker {
       // see the onplaying handler below.
       diag.spoken++
       diag.lastText = text.slice(0, 60)
-      diag.voice = diag.engine === 'kokoro' ? KOKORO_VOICE : 'ElevenLabs'
+      diag.voice =
+        providerOf.get(url) ??
+        (diag.engine === 'kokoro' ? KOKORO_VOICE : diag.engine === 'piper' ? 'Piper' : 'ElevenLabs')
+      providerOf.delete(url)
 
       let read: (() => number) | null = null
       const ctx = outputContext()
@@ -738,21 +798,34 @@ export function createSpeaker(): Speaker {
 
 /** Only used when USE_ELEVENLABS is on. Bridge proxy first (it already holds
  *  the key), then a direct key, then null to fall back to the native voice. */
+/** Which service produced each generated clip, keyed by its object URL. */
+const providerOf = new Map<string, string>()
+
 async function fetchCloudAudio(text: string): Promise<string | null> {
   if (BACKEND === 'bridge') {
     try {
       const res = await fetch(`${BRIDGE_HTTP_URL}/tts`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text }),
+        // The language picks the bridge's local voice: Flemish for Dutch.
+        body: JSON.stringify({ text, lang: speechLangOf(text) }),
       })
-      if (res.ok) return URL.createObjectURL(await res.blob())
+      if (res.ok) {
+        const blob = await res.blob()
+        const url = URL.createObjectURL(blob)
+        // Piper answers in WAV, ElevenLabs in MP3: the format says who spoke,
+        // which the engine setting alone does not when one stood in for the other.
+        providerOf.set(url, blob.type.includes('wav') ? 'Piper' : 'ElevenLabs')
+        return url
+      }
     } catch {
       /* fall through */
     }
   }
 
-  if (env.elevenKey) {
+  // Not after a refusal (the key is known bad) and not when the bridge has
+  // ElevenLabs switched off — the page's own key must not route around that.
+  if (env.elevenKey && !cloudRefused() && !caps().elevenlabsOff) {
     try {
       const res = await fetch(
         `https://api.elevenlabs.io/v1/text-to-speech/${env.elevenVoiceId}/stream` +

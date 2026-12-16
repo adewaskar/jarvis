@@ -116,7 +116,7 @@ function Rig() {
       open: 0,
       reactor: {
         color: new THREE.Color(phaseColor.offline),
-        scale: 1,
+        scale: 0.5,
         intensity: 1,
         spin: 1,
         style: STYLE_INDEX.ring,

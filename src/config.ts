@@ -134,11 +134,16 @@ export const env = {
   elevenVoiceId:
     str(import.meta.env.VITE_ELEVENLABS_VOICE_ID) ?? 'JBFqnCBsd6RMkjVDRZzb',
   porcupineKey: str(import.meta.env.VITE_PICOVOICE_ACCESS_KEY) ?? '',
+  /** Language the browser's own recogniser listens for. Defaults to the
+   *  browser's language, so someone who speaks Dutch to him is understood. */
+  speechLang:
+    str(import.meta.env.VITE_SPEECH_LANG) ??
+    ((typeof navigator !== 'undefined' && navigator.language) || 'en-GB'),
 }
 
-/** `claude-opus-5` is the strongest model; `claude-sonnet-5` trades a little
+/** `claude-opus-5-5` is the strongest model; `claude-sonnet-5` trades a little
  *  quality for lower latency if you find responses feel slow on camera. */
-export const MODEL = 'claude-opus-5'
+export const MODEL = 'claude-opus-5-5'
 
 /**
  * Fast mode runs the same Opus 5 at up to 2.5x output speed. It is a research
