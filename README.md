@@ -262,8 +262,12 @@ Telegram itself, so nothing on your machine is opened to the internet.
 1. In Telegram, talk to **@BotFather**, send `/newbot`, and copy the token it
    gives you.
 2. Give it to the bridge as `TELEGRAM_BOT_TOKEN` — an environment variable, not
-   a file in this repository. On Windows, for good:
-   `[Environment]::SetEnvironmentVariable('TELEGRAM_BOT_TOKEN','<token>','User')`
+   a file in this repository. On Windows, for good, and for the terminal you
+   are in — the first line alone only reaches terminals opened after it:
+   ```powershell
+   [Environment]::SetEnvironmentVariable('TELEGRAM_BOT_TOKEN','<token>','User')
+   $env:TELEGRAM_BOT_TOKEN = '<token>'
+   ```
 3. Restart the bridge. It prints a pairing code (also in the live log, **A**):
    send `/start <code>` to your bot. That chat is now the only one he answers,
    saved in `~/.jarvis/telegram.json`; every other chat is ignored.
@@ -274,8 +278,11 @@ Then:
   own. `/nieuw` starts a fresh conversation. Text only for now.
 - **He writes to you** with the `send_telegram` tool when something warrants it:
   a long task done or failed, something urgent, a reminder you asked for. It
-  can reach only your chat and sends at most `JARVIS_TELEGRAM_MAX_PER_DAY` (20)
-  a day. Outside urgent messages it arrives silently in the quiet hours
+  can reach only your chat. Every `send_telegram` message counts towards
+  `JARVIS_TELEGRAM_MAX_PER_DAY` (20 a day) — the ones he decides to send, the
+  ones you ask for and the check-ins alike, and a long one split into several
+  Telegram messages counts each of them. His answers to what you write and
+  your reminders do not count, so they keep arriving after the limit. Outside urgent messages it arrives silently in the quiet hours
   (`JARVIS_TELEGRAM_QUIET`, default `22-8`).
 - **Reminders at a time** — *"remind me at nine to call the garage"*, *"every
   weekday at eight"*, *"in twenty minutes"*. They arrive as Telegram messages,
@@ -383,7 +390,7 @@ Everything is optional in bridge mode. Frontend settings live in `.env.local`
 | `ELEVENLABS_API_KEY` | none | Optional; enables the ElevenLabs voice + Scribe |
 | `TELEGRAM_BOT_TOKEN` | none | Your bot's token from @BotFather; turns [Telegram](#jarvis-on-telegram) on |
 | `JARVIS_TELEGRAM_CHAT_ID` | paired chat | Fix the one chat he answers, instead of pairing |
-| `JARVIS_TELEGRAM_MAX_PER_DAY` | `20` | Most messages he may send you unprompted in a day |
+| `JARVIS_TELEGRAM_MAX_PER_DAY` | `20` | Most `send_telegram` messages (and check-ins) per day; answers and reminders are not counted |
 | `JARVIS_TELEGRAM_QUIET` | `22-8` | Hours (from-to) when non-urgent messages arrive silently and check-ins wait |
 | `JARVIS_TELEGRAM_CHECKIN_HOURS` | off | Roughly how often he may message you of his own accord |
 | `JARVIS_REMINDERS` | `~/.jarvis/reminders.json` | Where reminders are kept |
@@ -440,11 +447,14 @@ In PowerShell on Windows the Python is `venv\Scripts\python.exe`, and a line
 continues with a backtick rather than a backslash:
 
 ```powershell
-uv venv --python 3.12 ~/.jarvis/piper/venv
-uv pip install --python ~/.jarvis/piper/venv piper-tts
-~/.jarvis/piper/venv/Scripts/python.exe -m piper.download_voices `
-  nl_BE-nathalie-medium en_GB-jenny_dioco-medium --data-dir ~/.jarvis/piper/voices
+uv venv --python 3.12 "$HOME/.jarvis/piper/venv"
+uv pip install --python "$HOME/.jarvis/piper/venv" piper-tts
+& "$HOME/.jarvis/piper/venv/Scripts/python.exe" -m piper.download_voices `
+  nl_BE-nathalie-medium en_GB-jenny_dioco-medium --data-dir "$HOME/.jarvis/piper/voices"
 ```
+
+`$HOME` rather than `~`: Windows PowerShell passes a `~` to a program
+literally, and the voices would land in a folder named `~` instead.
 
 Restart the bridge; it
 prints `local voice (Piper) ready: nl, en`. The voice server is a short script

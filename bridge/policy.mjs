@@ -157,7 +157,9 @@ export function decideTool(name, allowWrites = false) {
     // reach only the one paired chat — and caps itself per day, so it is not
     // an action on anyone else's behalf. Withholding it in read-only mode
     // would only stop JARVIS saying that something needs attention.
-    if (server === 'jarvis_telegram') return true
+    // Only the message itself. Scheduling and cancelling reminders change a
+    // store that outlives the session, so they wait for writes like any change.
+    if (server === 'jarvis_telegram' && mcpToolOf(name) === 'send_telegram') return true
 
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {

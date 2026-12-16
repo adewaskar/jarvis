@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify'
 import { BRIDGE_HTTP_URL } from '../config'
+import { DRIVE_PATH, fileUrl, localPath } from '../lib/localPath'
 
 /**
  * The safety boundary for model-authored markup.
@@ -13,13 +14,6 @@ import { BRIDGE_HTTP_URL } from '../config'
  * model that has, moments earlier, been reading pages off the open web.
  */
 
-/**
- * Paths that are genuinely on this machine's disk, as opposed to app-relative
- * URLs that happen to start with a slash. `/vite.svg` is one of our own static
- * assets; `/Users/you/shot.png` is a screenshot JARVIS just took.
- */
-const DISK_PATH =
-  /^\/(Users|home|root|Volumes|Applications|System|Library|private|tmp|var|opt|mnt|media|srv|data)\//
 
 /**
  * Every media URL is rewritten to point at the bridge. Two destinations, for
@@ -45,16 +39,12 @@ function rewriteSrc(el: Element, attr: 'src' | 'poster', route: 'img' | 'media')
   const raw = el.getAttribute(attr) ?? ''
   if (!raw) return
 
-  let path = raw.replace(/^file:\/\//, '')
-  // Windows: file:///C:/… or a bare C:\… — hand the bridge a drive path.
-  if (/^\/?[A-Za-z]:[\\/]/.test(path)) {
-    try { path = decodeURI(path) } catch { /* keep as given */ }
-    path = path.replace(/^\//, '')
-    el.setAttribute(attr, `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`)
-    return
-  }
-  if (DISK_PATH.test(path)) {
-    el.setAttribute(attr, `${BRIDGE_HTTP_URL}/file?path=${encodeURIComponent(path)}`)
+  const path = localPath(raw)
+  if (path) {
+    // Local images go through /file. Local video has no route — /file serves
+    // images only — so the source is dropped rather than sent to be refused.
+    if (route === 'img') el.setAttribute(attr, fileUrl(path))
+    else el.removeAttribute(attr)
     return
   }
 
@@ -224,9 +214,23 @@ function narrowClasses(root: Element) {
  * Scripts, event handlers and styles are stripped; what survives is layout,
  * text and media, with every remote source pointed back at the bridge.
  */
+/**
+ * A bare drive path (`C:/Users/…/shot.png`) is not a URI, so the URI filter
+ * below drops it before rewriteMedia can route it through the bridge. Kept for
+ * `src` and `poster` only — the two attributes rewriteMedia rewrites — and for
+ * nothing else: an href to a drive path stays refused.
+ */
+const keepDrivePaths = (_node: Element, data: { attrName: string; attrValue: string; forceKeepAttr?: boolean }) => {
+  if ((data.attrName === 'src' || data.attrName === 'poster') && DRIVE_PATH.test(data.attrValue)) {
+    data.forceKeepAttr = true
+  }
+}
+
 export function sanitisePanelHtml(html: string): string {
-  const doc = new DOMParser().parseFromString(
-    DOMPurify.sanitize(html, {
+  DOMPurify.addHook('uponSanitizeAttribute', keepDrivePaths)
+  let clean: string
+  try {
+    clean = DOMPurify.sanitize(html, {
       ALLOWED_TAGS: [
         'div', 'span', 'p', 'ul', 'ol', 'li', 'img', 'b', 'strong', 'em', 'i',
         'br', 'small', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'code', 'pre',
@@ -263,9 +267,11 @@ export function sanitisePanelHtml(html: string): string {
       // DOMPurify's defaults wholesale, so there is deliberately no FORBID_*
       // list here — one would read as defence in depth while doing nothing.
       ALLOWED_URI_REGEXP: /^(?:data:(?:image|video|audio)\/|file:\/\/|https?:\/\/|\/)/i,
-    }),
-    'text/html',
-  )
+    })
+  } finally {
+    DOMPurify.removeHook('uponSanitizeAttribute', keepDrivePaths)
+  }
+  const doc = new DOMParser().parseFromString(clean, 'text/html')
   /**
    * `style` survives only for the --v custom property the progress bar uses.
    *

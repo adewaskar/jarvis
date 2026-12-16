@@ -127,3 +127,10 @@ test('messages to the paired phone are allowed even read-only', () => {
   // Another server's send stays behind the write gate.
   assert.equal(decideTool('mcp__someone__send_message', false), false)
 })
+
+test('read-only withholds reminder changes but not the list', () => {
+  assert.equal(decideTool('mcp__jarvis_telegram__schedule_reminder', false), false)
+  assert.equal(decideTool('mcp__jarvis_telegram__cancel_reminder', false), false)
+  assert.equal(decideTool('mcp__jarvis_telegram__list_reminders', false), true)
+  assert.equal(decideTool('mcp__jarvis_telegram__schedule_reminder', true), true)
+})

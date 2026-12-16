@@ -221,22 +221,30 @@ const NL_WORDS = new Set('de het een en ik je jij u niet wat hoe van op met dat 
 const EN_WORDS = new Set('the a an and i you not what how of on with that this are is there to for but also still well at by your sir have has can will would good day it'.split(' '))
 
 /**
- * The language a sentence is in, as far as the local voices care: nl, en, or
- * 'other' for a sentence of some length with neither language's common words
- * in it — German, French — which no local voice should read. Short lines with
- * no evidence either way ("Okay.") stay English, as they always were.
+ * Common short words of the languages most likely to turn up that have no
+ * local voice. Only positive evidence makes a sentence 'other': plenty of
+ * perfectly English sentences ("Docker containers restarted successfully.")
+ * contain none of the common English words either.
  */
+const OTHER_WORDS = new Set(
+  ('der die das und ist nicht ich du sie wir mit auf für ein eine wie geht dir ' +
+    'le la les et est pas je tu vous nous avec pour une des du ' +
+    'el los las y es no yo con para por una del que').split(' '),
+)
+
+/** The language a sentence is in, as far as the local voices care: nl, en, or
+ *  'other' when another language's common words outnumber both. */
 export function speechLangOf(text: string): 'nl' | 'en' | 'other' {
   let nl = 0
   let en = 0
-  const all = text.toLowerCase().match(/[a-zà-ÿ']+/g) ?? []
-  for (const w of all) {
+  let other = 0
+  for (const w of text.toLowerCase().match(/[a-zà-ÿ']+/g) ?? []) {
     if (NL_WORDS.has(w)) nl++
     if (EN_WORDS.has(w)) en++
+    if (OTHER_WORDS.has(w)) other++
   }
-  if (nl > en) return 'nl'
-  if (en === 0 && nl === 0 && all.length >= 4) return 'other'
-  return 'en'
+  if (other >= 2 && other > nl && other > en) return 'other'
+  return nl > en ? 'nl' : 'en'
 }
 
 /** Whether a sentence reads as Dutch, by counting common short words. */
@@ -291,7 +299,9 @@ function pickVoice(): SpeechSynthesisVoice | null {
  *  quietly replaced. */
 export function currentVoiceName(): string {
   if (caps().tts) return caps().ttsEngine === 'piper' ? 'Piper' : 'ElevenLabs'
-  if (!cloudRefused() && USE_ELEVENLABS) return 'ElevenLabs'
+  // Not when the bridge has it switched off: the direct path is blocked then,
+  // and the browser voice is what actually speaks.
+  if (!cloudRefused() && !caps().elevenlabsOff && USE_ELEVENLABS) return 'ElevenLabs'
   if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
     return KOKORO_VOICE.replace(/^bm_/, '')
   }

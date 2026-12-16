@@ -124,3 +124,11 @@ test('pairs one chat, ignores others, answers and notifies', async (t) => {
   assert.ok(sent.some((m) => m.text === 'De taak is klaar.' && m.chat_id === '222'))
   assert.ok(sent.every((m) => String(m.chat_id) === '222'))
 })
+
+test('the daily limit reserves every chunk of a long message, or none', () => {
+  const limit = dailyLimit(3, () => new Date(2027, 0, 1))
+  assert.equal(limit.take(2), true)
+  assert.equal(limit.take(2), false)
+  assert.equal(limit.left(), 1)
+  assert.equal(limit.take(1), true)
+})

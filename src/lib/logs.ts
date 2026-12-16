@@ -39,14 +39,32 @@ export function addLog(line: Omit<LogLine, 'at' | 'time'> & Partial<LogLine>): v
   notify()
 }
 
+/**
+ * How far the bridge's clock is ahead of this page's, in ms. A remote bridge
+ * can disagree by minutes, and ordering raw timestamps from two clocks would
+ * sort a new page error behind 400 "future" bridge lines and trim it away.
+ * Bridge lines are ordered on this page's clock; `time` still shows theirs.
+ */
+let skew = 0
+
+type BridgeLine = Omit<LogLine, 'source' | 'at'> & { at?: number }
+
+/** A live line from the bridge, placed on this page's clock. */
+export function addBridgeLog(line: BridgeLine): void {
+  addLog({ ...line, at: line.at === undefined ? undefined : line.at - skew, source: 'bridge' })
+}
+
 /** The bridge's backlog on connect. Replaces its earlier lines, keeps ours. */
-export function setBridgeBacklog(
-  backlog: (Omit<LogLine, 'source' | 'at'> & { at?: number })[],
-): void {
+export function setBridgeBacklog(backlog: BridgeLine[], bridgeNow?: number): void {
+  if (bridgeNow !== undefined) skew = bridgeNow - Date.now()
   const face = lines.filter((l) => l.source === 'face')
   // A bridge from before `at` existed sends lines without it: keep them in
   // their own order, ahead of this page's.
-  const bridge: LogLine[] = backlog.map((l, i) => ({ ...l, at: l.at ?? i, source: 'bridge' }))
+  const bridge: LogLine[] = backlog.map((l, i) => ({
+    ...l,
+    at: l.at === undefined ? i : l.at - skew,
+    source: 'bridge',
+  }))
   lines = [...bridge, ...face].sort((a, b) => a.at - b.at).slice(-KEEP)
   notify()
 }

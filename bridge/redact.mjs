@@ -21,7 +21,9 @@ const KEY_SHAPES = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
   /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
   /\bAIza[0-9A-Za-z_-]{30,}/g, // Google API key
-  /\b\d{6,12}:AA[A-Za-z0-9_-]{30,}/g, // Telegram bot token
+  // Telegram bot token, bare or inside a Bot API URL (`/bot<token>/getMe`),
+  // where no word boundary separates it from "bot".
+  /(?<!\d)\d{6,12}:AA[A-Za-z0-9_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
 ]
@@ -47,7 +49,7 @@ const COOKIE_HEADER = /\b(cookie|set-cookie)(["']?\s*[:=]\s*)(["']?)([^\n"']*)/g
  * non-empty value counts, since the name alone says it is a secret.
  */
 const NAMED_SECRET =
-  /\b([A-Za-z0-9_-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_-]*)(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/gi
+  /\b([A-Za-z0-9_-]*(?:passw(?:or)?d|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_-]*)(["']?\s*[:=]\s*)((?:(?:bearer|basic|token)\s+)?(?:"[^"\n]*"?|'[^'\n]*'?|[^\s"',;&]+))/gi
 
 /** `--password x`, `-p:x` style flags on a command line. */
 const SECRET_FLAG =
@@ -69,10 +71,18 @@ export function redact(text) {
   )
   out = out.replace(URL_LOGIN, (_, scheme, user) => `${scheme}${user}:${HIDDEN}@`)
   out = out.replace(NAMED_SECRET, (whole, name, sep, value) => {
-    const quote = /^["']/.test(value) ? value[0] : ''
-    const inner = quote ? value.slice(1, -1) : value
-    if (!inner || inner.startsWith(HIDDEN) || /^(?:bearer|basic|token)$/i.test(inner)) return whole
-    return `${name}${sep}${quote}${HIDDEN}${quote}`
+    // A scheme word ("Bearer") is consumed with its credential, never left as
+    // the whole match with the credential after it untouched.
+    const scheme = value.match(/^(?:bearer|basic|token)\s+/i)?.[0] ?? ''
+    const rest = value.slice(scheme.length)
+    const quote = /^["']/.test(rest) ? rest[0] : ''
+    // A quoted value may have lost its closing quote to a cut; it is still a
+    // secret, through to wherever the text now ends.
+    const closed = quote && rest.length > 1 && rest.endsWith(quote)
+    const inner = quote ? rest.slice(1, closed ? -1 : undefined) : rest
+    // Only the exact marker counts as done: "[redacted]tail" still has a tail.
+    if (!inner || inner === HIDDEN) return whole
+    return `${name}${sep}${scheme}${quote}${HIDDEN}${closed ? quote : ''}`
   })
   out = out.replace(SECRET_FLAG, (_, flag, sep) => `${flag}${sep}${HIDDEN}`)
   return out

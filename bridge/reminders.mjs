@@ -38,17 +38,28 @@ export function resolveWhen({ in_minutes, at }, now = new Date()) {
   }
   const raw = String(at ?? '').trim()
   if (!raw) throw new Error('give either in_minutes or at')
+  // Date quietly rolls 09:75 over to 10:15 and 30 February into March, so
+  // every component is checked rather than trusted to what Date makes of it.
   const clock = raw.match(/^(\d{1,2})[:.hu](\d{2})$/i)
   if (clock) {
+    const [h, mi] = [Number(clock[1]), Number(clock[2])]
+    if (h > 23 || mi > 59) throw new Error(`"${raw}" is not a time of day`)
     const d = new Date(now)
-    d.setHours(Number(clock[1]), Number(clock[2]), 0, 0)
+    d.setHours(h, mi, 0, 0)
     if (d <= now) d.setDate(d.getDate() + 1)
     return d
   }
   const local = raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/)
   if (local) {
-    const [, y, mo, d, h, mi, s] = local.map(Number)
-    return new Date(y, mo - 1, d, h, mi, s || 0)
+    const [, y, mo, d, h, mi, s = 0] = local.map((v) => (v === undefined ? undefined : Number(v)))
+    const date = new Date(y, mo - 1, d, h, mi, s)
+    if (
+      h > 23 || mi > 59 || s > 59 ||
+      date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d
+    ) {
+      throw new Error(`"${raw}" is not a real date and time`)
+    }
+    return date
   }
   const parsed = new Date(raw)
   if (Number.isNaN(parsed.getTime())) throw new Error(`cannot read the time "${raw}"`)
@@ -89,14 +100,24 @@ export function startReminders({ file, deliver, log = console, now = () => new D
     /* none yet */
   }
 
+  /** Throws when the file cannot be written: a change the user is told about
+   *  must be one that survives a restart. */
   const save = () => {
+    mkdirSync(dirname(file), { recursive: true })
+    // Written aside and renamed, so a crash mid-write cannot lose them all.
+    writeFileSync(`${file}.tmp`, JSON.stringify(items, null, 2), { mode: 0o600 })
+    renameSync(`${file}.tmp`, file)
+  }
+
+  /** Apply a change only if it can be saved; otherwise leave things as they were. */
+  const commit = (next) => {
+    const before = items
+    items = next
     try {
-      mkdirSync(dirname(file), { recursive: true })
-      // Written aside and renamed, so a crash mid-write cannot lose them all.
-      writeFileSync(`${file}.tmp`, JSON.stringify(items, null, 2), { mode: 0o600 })
-      renameSync(`${file}.tmp`, file)
+      save()
     } catch (err) {
-      log.warn(`[jarvis] could not save reminders: ${err.message}`)
+      items = before
+      throw new Error(`could not save reminders: ${err.message}`)
     }
   }
 
@@ -107,6 +128,8 @@ export function startReminders({ file, deliver, log = console, now = () => new D
     try {
       const t = now()
       for (const r of items.filter((r) => new Date(r.due) <= t)) {
+        // Cancelled while an earlier one was being sent: do not send it.
+        if (!items.includes(r)) continue
         const lateMin = Math.round((t - new Date(r.due)) / 60_000)
         const late = lateMin >= 5 ? ` (te laat: gepland voor ${describeTime(r.due)})` : ''
         try {
@@ -121,7 +144,13 @@ export function startReminders({ file, deliver, log = console, now = () => new D
         if (next) r.due = next.toISOString()
         else items = items.filter((x) => x !== r)
       }
-      save()
+      // A failed save here is not the user's change failing: what was sent is
+      // sent. Say so, and the next tick tries to save again.
+      try {
+        save()
+      } catch (err) {
+        log.warn(`[jarvis] could not save reminders: ${err.message}`)
+      }
     } finally {
       firing = false
     }
@@ -142,17 +171,15 @@ export function startReminders({ file, deliver, log = console, now = () => new D
         while (due.getDay() === 0 || due.getDay() === 6) due.setDate(due.getDate() + 1)
       }
       const r = { id: randomBytes(3).toString('hex'), text: body, due: due.toISOString(), repeat }
-      items.push(r)
-      items.sort((a, b) => new Date(a.due) - new Date(b.due))
-      save()
+      commit([...items, r].sort((a, b) => new Date(a.due) - new Date(b.due)))
       return r
     },
-    list: () => items.map((r) => ({ ...r })),
+    // Soonest first, by the current due time — a repeating one moves on.
+    list: () => items.map((r) => ({ ...r })).sort((a, b) => new Date(a.due) - new Date(b.due)),
     cancel(id) {
-      const before = items.length
-      items = items.filter((r) => r.id !== id)
-      if (items.length === before) return false
-      save()
+      const next = items.filter((r) => r.id !== id)
+      if (next.length === items.length) return false
+      commit(next)
       return true
     },
     tick,

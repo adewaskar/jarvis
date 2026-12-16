@@ -32,7 +32,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
-import { probeUrl, renderPage } from './page.mjs'
+import { renderPage } from './page.mjs'
 import {
   builtinTools,
   checkToolUse,
@@ -923,9 +923,9 @@ const handleRequest = async (req, res) => {
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey()) && !elevenRefused
     // Piper only speaks; hearing still needs ElevenLabs or the browser.
-    // Piper counts while it is starting, so a cold start does not cost the
-    // page its local voice; once it has failed to start, it no longer does.
-    const ttsEngine = piper && piperUp !== false ? 'piper' : eleven ? 'elevenlabs' : null
+    // Piper counts while its first start is pending and whenever it is
+    // answering — including after recovering from a failed start.
+    const ttsEngine = piper && (piperUp === null || piper.up()) ? 'piper' : eleven ? 'elevenlabs' : null
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
     return res.end(
       JSON.stringify({
@@ -1275,8 +1275,12 @@ const INTERNAL_HEADER = 'x-jarvis-internal'
 const INTERNAL_TOKEN = randomBytes(32).toString('hex')
 const isInternal = (req) => {
   const given = req.headers[INTERNAL_HEADER]
-  if (typeof given !== 'string' || given.length !== INTERNAL_TOKEN.length) return false
-  return timingSafeEqual(Buffer.from(given), Buffer.from(INTERNAL_TOKEN))
+  if (typeof given !== 'string') return false
+  // Compared as bytes: a non-ASCII header can have the right character count
+  // and the wrong byte count, and timingSafeEqual throws on unequal lengths.
+  const a = Buffer.from(given)
+  const b = Buffer.from(INTERNAL_TOKEN)
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 
 const wss = new WebSocketServer({
@@ -1319,9 +1323,25 @@ server.on('error', (err) => {
 })
 await new Promise((resolve) => server.listen(PORT, HOST, resolve))
 
+/**
+ * Where an in-process client reaches this listener. Loopback of the family the
+ * bridge is bound to — 127.0.0.1 does not answer when it listens on ::1 — and
+ * the bound address itself when it is a specific interface. Host validation
+ * still applies, so a specific address must be in JARVIS_ALLOWED_HOSTS, as it
+ * already must be for the page.
+ */
+function internalUrl({ address, family, port }) {
+  const v6 = family === 'IPv6' || family === 6
+  const wildcard = address === '::' || address === '0.0.0.0'
+  const host = wildcard || address === '::1' || address === '127.0.0.1'
+    ? (v6 ? '[::1]' : '127.0.0.1')
+    : v6 ? `[${address}]` : address
+  return `ws://${host}:${port}/`
+}
+
 if (TELEGRAM_CFG.enabled) {
   telegram = startTelegram(TELEGRAM_CFG, {
-    url: `ws://127.0.0.1:${server.address().port}/`,
+    url: internalUrl(server.address()),
     header: INTERNAL_HEADER,
     token: INTERNAL_TOKEN,
   })
@@ -1434,13 +1454,20 @@ function describeTool(name, input = {}) {
     input.command ?? input.url ?? input.file_path ?? input.notebook_path ??
     input.pattern ?? input.query ?? input.path ?? input.text ?? input.title ??
     input.selector ?? input.ref ?? input.reason ?? ''
-  return `${shortTool(name)}${arg ? ` ${clip(arg, 160)}` : ''}`
+  // Redacted before clipping: a cut can remove the closing quote that tells
+  // the pattern where a quoted secret ends.
+  return `${shortTool(name)}${arg ? ` ${clip(redact(String(arg)), 160)}` : ''}`
 }
 const resultText = (content) =>
   clip(
-    Array.isArray(content)
-      ? content.map((c) => (c?.type === 'text' ? c.text : `[${c?.type ?? '?'}]`)).join(' ')
-      : content,
+    redact(
+      String(
+        Array.isArray(content)
+          ? content.map((c) => (c?.type === 'text' ? c.text : `[${c?.type ?? '?'}]`)).join(' ')
+          : content ?? '',
+      ),
+    ),
+    // Same reason as describeTool: redact the whole text, then cut it.
     200,
   )
 
@@ -1460,7 +1487,8 @@ wss.on('connection', (socket) => {
   console.log('[jarvis] client connected')
 
   // The log panel: what happened so far, then every new line as it is written.
-  socket.send(JSON.stringify({ type: 'logs', lines: logBacklog }))
+  // `now` lets the page correct for a bridge whose clock differs from its own.
+  socket.send(JSON.stringify({ type: 'logs', lines: logBacklog, now: Date.now() }))
   const sendLog = (line) => {
     if (socket.readyState === socket.OPEN) {
       socket.send(JSON.stringify({ type: 'log', line }))

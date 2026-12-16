@@ -56,3 +56,17 @@ test('hides headers and secrets serialised as JSON or quoted', () => {
   leaks("SECRET='two words'", 'two words')
   leaks('password=abc', 'abc')
 })
+
+test('hides a Telegram token inside a Bot API URL', () => {
+  const token = `123456789:AA${'Fake0'.repeat(7)}`
+  leaks(`curl https://api.telegram.org/bot${token}/getMe`, token.slice(12))
+})
+
+test('hides scheme-prefixed, half-redacted and cut-off secrets', () => {
+  leaks('token=Bearer opaque12345', 'opaque12345')
+  leaks('{"token":"Bearer opaque12345"}', 'opaque12345')
+  const shaped = `sk-ant-api03-${'Fake0'.repeat(5)}`
+  leaks(`PASSWORD="${shaped} tail-secret"`, 'tail-secret')
+  leaks('PASSWORD="correct horse batt', 'horse batt')
+  assert.match(redact('PASSWORD="[redacted]"'), /PASSWORD="\[redacted\]"/)
+})

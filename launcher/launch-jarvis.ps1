@@ -13,6 +13,22 @@ Set-Location $root
 $key = [Environment]::GetEnvironmentVariable('ELEVENLABS_API_KEY', 'User')
 if ($key) { $env:ELEVENLABS_API_KEY = $key }
 
+# The ports npm start will use: PORT for the interface (vite.config.ts) and
+# JARVIS_BRIDGE_PORT for the bridge, from this process or the user's settings.
+function Get-Setting([string]$name) {
+  $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+  if (-not $value) { $value = [Environment]::GetEnvironmentVariable($name, 'User') }
+  $value
+}
+$bridgePort = if (Get-Setting 'JARVIS_BRIDGE_PORT') { [int](Get-Setting 'JARVIS_BRIDGE_PORT') } else { 8787 }
+$facePort = if (Get-Setting 'PORT') { [int](Get-Setting 'PORT') } else { 5173 }
+$bridgeHost = if ((Get-Setting 'JARVIS_BRIDGE_HOST') -eq '::1') { '[::1]' } else { '127.0.0.1' }
+# Children started below inherit these, so they listen where we look. PORT
+# only when it is configured: npm start reads its presence as a non-default
+# face port and narrows the bridge's allowed origins to it.
+$env:JARVIS_BRIDGE_PORT = "$bridgePort"
+if (Get-Setting 'PORT') { $env:PORT = "$facePort" }
+
 function Test-Listening([int]$port) {
   [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
 }
@@ -20,13 +36,13 @@ function Test-Listening([int]$port) {
 # A port in use is not proof JARVIS is on it. These ask the service itself.
 function Get-BridgeHealth {
   try {
-    Invoke-RestMethod -Uri 'http://127.0.0.1:8787/health' -TimeoutSec 2 -ErrorAction Stop
+    Invoke-RestMethod -Uri "http://${bridgeHost}:$bridgePort/health" -TimeoutSec 2 -ErrorAction Stop
   } catch { $null }
 }
 
 function Test-Face {
   try {
-    $page = Invoke-WebRequest -Uri 'http://localhost:5173' -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+    $page = Invoke-WebRequest -Uri "http://localhost:$facePort" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
     $page.Content -match 'J\.A\.R\.V\.I\.S\.'
   } catch { $false }
 }
@@ -48,11 +64,11 @@ $faceUp = Test-Face
 
 # Something else holding a JARVIS port would make the readiness wait below
 # succeed for the wrong reason; say so instead of opening a page that cannot work.
-if (-not $bridgeUp -and (Test-Listening 8787)) {
-  Stop-WithError 'Port 8787 is in use by another program, so the JARVIS bridge cannot start. Close it and try again.'
+if (-not $bridgeUp -and (Test-Listening $bridgePort)) {
+  Stop-WithError "Port $bridgePort is in use by another program, so the JARVIS bridge cannot start. Close it and try again."
 }
-if (-not $faceUp -and (Test-Listening 5173)) {
-  Stop-WithError 'Port 5173 is in use by another program, so the JARVIS interface cannot start. Close it and try again.'
+if (-not $faceUp -and (Test-Listening $facePort)) {
+  Stop-WithError "Port $facePort is in use by another program, so the JARVIS interface cannot start. Close it and try again."
 }
 
 # A bridge already running in the other mode would quietly ignore -ReadOnly,
@@ -94,7 +110,7 @@ if (-not (Test-Face)) {
   Stop-WithError 'The JARVIS interface did not start within a minute. Check the JARVIS server window for the error.'
 }
 
-$url = 'http://localhost:5173'
+$url = "http://localhost:$facePort"
 $chrome = @(
   "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
   "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",

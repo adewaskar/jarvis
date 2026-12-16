@@ -89,14 +89,15 @@ export function dailyLimit(max, now = () => new Date()) {
   let day = ''
   let used = 0
   return {
-    take() {
+    /** Reserve `n` messages at once — all of them or none. */
+    take(n = 1) {
       const today = now().toDateString()
       if (today !== day) {
         day = today
         used = 0
       }
-      if (used >= max) return false
-      used++
+      if (used + n > max) return false
+      used += n
       return true
     },
     left: () => (now().toDateString() === day ? Math.max(0, max - used) : max),
@@ -201,7 +202,14 @@ export function startTelegram(cfg, bridge, log = console) {
     const ws = await connect()
     const id = `tg-${Date.now()}-${++askSeq}`
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => turn.fail(new Error('no answer within 15 minutes')), ASK_TIMEOUT_MS)
+      const timer = setTimeout(() => {
+        turn.fail(new Error('no answer within 15 minutes'))
+        // The bridge may still be working on it. Retire this session rather
+        // than send the next question down the same socket, where the late
+        // answer to this one would arrive labelled as the next one's.
+        if (socket === ws) socket = null
+        ws.close()
+      }, ASK_TIMEOUT_MS)
       const done = () => {
         clearTimeout(timer)
         waiting.delete(id)
@@ -342,11 +350,18 @@ export function startTelegram(cfg, bridge, log = console) {
     if (!owner) return 'Telegram is not paired yet; nothing was sent.'
     const body = String(text ?? '').trim()
     if (!body) return 'Nothing to send.'
-    if (!limit.take()) return `Not sent: the daily limit of ${cfg.maxPerDay} messages is reached.`
+    const message = urgent ? `🚨 ${body}` : body
+    // A long text goes out as several messages, and each one counts.
+    const parts = chunks(message).length
+    if (!limit.take(parts)) {
+      return parts > 1
+        ? `Not sent: this is ${parts} messages and only ${limit.left()} of today's ${cfg.maxPerDay} are left.`
+        : `Not sent: the daily limit of ${cfg.maxPerDay} messages is reached.`
+    }
     // Outside the quiet hours, and always when urgent, it rings; otherwise it
     // arrives silently and waits for the morning.
     const silent = !urgent && isQuiet(cfg.quiet)
-    await say(owner, urgent ? `🚨 ${body}` : body, { silent })
+    await say(owner, message, { silent })
     log.log(`[jarvis] Telegram: sent a message${urgent ? ' (urgent)' : ''}${silent ? ' (silent, quiet hours)' : ''}`)
     return `Sent${silent ? ' silently (quiet hours)' : ''}. ${limit.left()} left today.`
   }

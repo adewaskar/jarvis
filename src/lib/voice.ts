@@ -92,11 +92,14 @@ const WAKE_DEBOUNCE = 1500
  * the handful of English oddities that do not fit it. The split form needs its
  * r, so "ja, vis" does not wake him.
  */
-const NAME =
+export const NAME =
   "(?:(?:j|g|h|ch|sj|dj|tsj|y)[ae]+(?:r\\s?|r?)[vfw][iyeuo]+[sz]+|travis|java's|jarv)"
 
+/** Greetings that may come before the name. Shared with App, which strips them. */
+export const GREETING = '(?:hey|hi|hé|hee|ok|okay|yo)'
+
 const WAKE = new RegExp(
-  `(?:^|[^\\p{L}])(?:hey|hi|hé|hee|ok|okay|yo)?\\s*${NAME}(?![\\p{L}'])`,
+  `(?:^|[^\\p{L}])${GREETING}?\\s*${NAME}(?![\\p{L}'])`,
   'iu',
 )
 
@@ -682,7 +685,10 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
    * sliced off as taken — and without this the rest would hit the speaking
    * guard as if it were his own greeting coming back, and be thrown away.
    */
-  let authorized = new Set<number>()
+  let authorized = new Map<number, string>()
+  /** Each result's words in the last event, to check an authorization still
+   *  belongs to the result it was given to and not to a replacement. */
+  let lastHeard: string[][] = []
   /** True while the words being assembled continue an authorized result. */
   let continuing = false
   let authorizedAt = 0
@@ -725,7 +731,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     const mode = h.mode()
     taken = lastWords.slice()
     const wasContinuing = continuing
-    authorized = new Set()
+    authorized = new Map()
     continuing = false
     reset()
     if (!text || mode === 'deaf') return
@@ -776,9 +782,11 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     let fresh = ''
     interim = ''
     lastWords = []
+    lastHeard = []
     for (let i = 0; i < e.results.length; i++) {
       const all = words(e.results[i][0].transcript as string)
       lastWords[i] = all.length
+      lastHeard[i] = all
       if (i < e.resultIndex) continue
       const chunk = ` ${all.slice(taken[i] ?? 0).join(' ')}`
       if (e.results[i].isFinal) fresh += chunk
@@ -787,13 +795,16 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     // Chrome may drop interim results and reuse their indices. Offsets for
     // results that no longer exist would eat the first words of new ones.
     if (taken.length > e.results.length) taken.length = e.results.length
+    // An authorization lasts only while its own result does: same index, still
+    // opening with the words that woke him, and not too long ago. A result
+    // removed and its index reused by playback carries no authorization —
+    // and recomputed every event, so neither does a stale flag.
     if (Date.now() - authorizedAt > AUTHORIZED_MS) authorized.clear()
-    for (const i of authorized) if (i >= e.results.length) authorized.delete(i)
-    if (
-      [...authorized].some((i) => i >= e.resultIndex && (lastWords[i] ?? 0) > (taken[i] ?? 0))
-    ) {
-      continuing = true
+    for (const [i, opening] of authorized) {
+      const now = (lastHeard[i] ?? []).slice(0, opening.split(' ').length).join(' ').toLowerCase()
+      if (i >= e.results.length || now !== opening) authorized.delete(i)
     }
+    continuing = [...authorized.keys()].some((i) => (lastWords[i] ?? 0) > (taken[i] ?? 0))
     const heard = `${settled}${fresh} ${interim}`.replace(/\s+/g, ' ').trim()
     if (!heard) return
     // This engine hears the speakers with nothing cancelling them, and the
@@ -828,7 +839,9 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
         // His bare name wakes him at once. Its late final must not arrive
         // afterwards as a second question; words added after it still count.
         taken = lastWords.slice()
-        for (let i = e.resultIndex; i < lastWords.length; i++) authorized.add(i)
+        for (let i = e.resultIndex; i < lastWords.length; i++) {
+          if (lastHeard[i]?.length) authorized.set(i, lastHeard[i].join(' ').toLowerCase())
+        }
         authorizedAt = Date.now()
         reset()
         h.onWake(trailing)
@@ -886,7 +899,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     // A new recogniser numbers its results from zero again.
     lastWords = []
     taken = []
-    authorized = new Set()
+    authorized = new Map()
     continuing = false
     mine.continuous = true
     mine.interimResults = true

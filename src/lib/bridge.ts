@@ -1,5 +1,5 @@
 import type { AskHandlers } from './anthropic'
-import { addLog, setBridgeBacklog } from './logs'
+import { addBridgeLog, setBridgeBacklog } from './logs'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 
@@ -40,6 +40,8 @@ type Frame = {
   servers?: Array<string | { name?: string }>
   line?: { at?: number; time: string; level: 'log' | 'warn' | 'error'; text: string }
   lines?: Array<{ at?: number; time: string; level: 'log' | 'warn' | 'error'; text: string }>
+  /** The bridge's clock when it sent the backlog, to correct for skew. */
+  now?: number
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -209,9 +211,9 @@ function dispatch(ws: WebSocket) {
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
     } else if (msg.type === 'log' && msg.line) {
-      addLog({ ...msg.line, source: 'bridge' })
+      addBridgeLog(msg.line)
     } else if (msg.type === 'logs' && Array.isArray(msg.lines)) {
-      setBridgeBacklog(msg.lines)
+      setBridgeBacklog(msg.lines, typeof msg.now === 'number' ? msg.now : undefined)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.

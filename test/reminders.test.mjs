@@ -93,3 +93,13 @@ test('a reminder that cannot be delivered is kept for the next try', async (t) =
   await r.tick()
   assert.deepEqual(sent, ['⏰ Water geven'])
 })
+
+test('rejects times and dates that Date would roll over', () => {
+  const now = new Date(2027, 0, 10, 8, 0)
+  assert.throws(() => resolveWhen({ at: '09:75' }, now))
+  assert.throws(() => resolveWhen({ at: '24:00' }, now))
+  assert.throws(() => resolveWhen({ at: '2027-02-30 09:00' }, now))
+  assert.throws(() => resolveWhen({ at: '2027-02-10 25:00' }, now))
+  assert.equal(resolveWhen({ at: '2027-02-28 09:30' }, now).getDate(), 28)
+  assert.equal(resolveWhen({ at: '09:30' }, now).getHours(), 9)
+})
