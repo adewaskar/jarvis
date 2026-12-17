@@ -85,6 +85,7 @@ export default function App() {
   const turn = useRef(0)
   const booting = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const autoBriefTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // -- helpers --------------------------------------------------------------
@@ -346,7 +347,13 @@ export default function App() {
       // audio, speak the situational briefing instead of waiting for the wake
       // word. Opt-in via VITE_AUTO_BRIEF. A short delay lets the bridge connect.
       if (import.meta.env.VITE_AUTO_BRIEF) {
-        setTimeout(() => {
+        if (autoBriefTimer.current) clearTimeout(autoBriefTimer.current)
+        const scheduledTurn = turn.current
+        autoBriefTimer.current = setTimeout(() => {
+          autoBriefTimer.current = null
+          // A real user turn or a phase change takes priority over the
+          // convenience briefing; never interrupt an active request.
+          if (turn.current !== scheduledTurn || store.getState().phase !== 'dormant') return
           void respond(
             'Boot briefing, spoken aloud. In a few short lines: what did I miss ' +
             '— unread mail that actually needs me, the calendar for today, and ' +
@@ -605,8 +612,13 @@ export default function App() {
     pump()
 
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      const target = e.target
+      if (
+        target instanceof Element &&
+        target.closest('button, input, textarea, select, a[href], [role="button"], [role="textbox"], [contenteditable="true"]')
+      ) {
+        return
+      }
 
       // V auditions the next British voice installed on this machine. Which
       // ones exist varies per Mac, so hearing them beats trusting a ranking.
@@ -714,6 +726,8 @@ export default function App() {
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKey)
       clearIdle()
+      if (autoBriefTimer.current) clearTimeout(autoBriefTimer.current)
+      autoBriefTimer.current = null
       if (voicePoll.current) clearInterval(voicePoll.current)
       voice.current?.stop()
       speaker.current?.cancel()
