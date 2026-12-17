@@ -26,20 +26,51 @@ const tgUrgent = (text) => {
       fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ chat_id: Number(chat), text: ('📱 ' + text).slice(0, 4000) }),
-      }).catch(() => {})
+        signal: AbortSignal.timeout(5000),
+      }).then((response) => {
+        if (!response.ok) console.error('[phone-ingest] Telegram returned HTTP', response.status)
+      }).catch((error) => console.error('[phone-ingest] Telegram delivery failed:', error?.message))
   } catch {}
 }
 
 createServer((req, res) => {
   if (req.method !== 'POST' || req.url !== '/phone') { res.writeHead(404); return res.end('no') }
   if (req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(401); return res.end('unauthorized') }
-  let body = ''
-  req.on('data', (c) => { body += c; if (body.length > 512 * 1024) req.destroy() })
+  const chunks = []
+  let size = 0
+  let tooLarge = false
+  req.on('data', (chunk) => {
+    if (tooLarge) return
+    size += chunk.length
+    if (size > 512 * 1024) {
+      tooLarge = true
+      chunks.length = 0
+      return
+    }
+    chunks.push(chunk)
+  })
   req.on('end', () => {
-    let data; try { data = JSON.parse(body || '{}') } catch { res.writeHead(400); return res.end('bad json') }
+    if (tooLarge) { res.writeHead(413); return res.end('payload too large') }
+
+    const body = Buffer.concat(chunks).toString('utf8')
+    let data
+    try { data = JSON.parse(body || '{}') } catch { res.writeHead(400); return res.end('bad json') }
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+      res.writeHead(400)
+      return res.end('expected object')
+    }
+
     data.received_at = new Date().toISOString()
-    try { writeFileSync(STATE, JSON.stringify(data, null, 1)) } catch {}
+    try {
+      writeFileSync(STATE, JSON.stringify(data, null, 1))
+    } catch (error) {
+      console.error('[phone-ingest] snapshot write failed:', error?.message)
+      res.writeHead(500)
+      return res.end('snapshot write failed')
+    }
+
     if (data.urgent) tgUrgent(String(data.urgent))
-    res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}')
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{"ok":true}')
   })
 }).listen(PORT, '0.0.0.0', () => console.log(`[phone-ingest] listening on :${PORT} -> ${STATE}`))
