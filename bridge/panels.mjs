@@ -447,7 +447,7 @@ export function displayServer(emit, emitBlade) {
             await new Promise((res, rej) =>
               execFile(
                 'notify-send',
-                ['-a', 'JARVIS', '-u', urgency, title, message],
+                ['-a', 'JARVIS', '-u', urgency, '--', title, message],
                 (e) => (e ? rej(e) : res()),
               ),
             )
