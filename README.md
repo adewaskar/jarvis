@@ -245,6 +245,38 @@ Everything is optional in bridge mode. Frontend settings live in `.env.local`
 | `VITE_USE_ELEVENLABS` | Force the ElevenLabs voice on |
 | `VITE_ANTHROPIC_API_KEY` | Direct mode only |
 
+### Optional Telegram control
+
+The Telegram bridge lets one configured Telegram account send text or voice
+messages to the local JARVIS bridge. It is an optional, separately started
+process; it does not expose the local WebSocket port to the public internet.
+
+1. Create a bot with Telegram's official [@BotFather](https://t.me/BotFather)
+   and keep its token private.
+2. Start JARVIS locally with `npm run bridge` (default bridge port: `8787`).
+3. Start the Telegram process in another terminal:
+
+   ```bash
+   TELEGRAM_BOT_TOKEN='your-bot-token' node scripts/telegram-bridge.mjs
+   ```
+
+4. Send the bot a private message. If no allowed chat ID is configured, it
+   replies with the chat ID to use. Stop the process, then restart it with:
+
+   ```bash
+   TELEGRAM_BOT_TOKEN='your-bot-token' TELEGRAM_ALLOWED_CHAT_ID='your-chat-id' node scripts/telegram-bridge.mjs
+   ```
+
+The bridge accepts commands only from that ID in a private one-to-one chat.
+Group chats are rejected. Updates are processed sequentially to prevent
+overlapping turns. The optional `JARVIS_BRIDGE_PORT` setting must match the
+port used by the local JARVIS bridge (default `8787`).
+
+Do not publish bot tokens, chat IDs, transcripts, or logs containing private
+messages. Revoke and replace the bot token through BotFather if it is exposed.
+Voice transcription requires the local `/stt` endpoint to be configured.
+
+---
 ### Adding an ElevenLabs key
 
 You do not have to touch a flag. Either:
