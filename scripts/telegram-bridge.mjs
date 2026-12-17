@@ -17,7 +17,7 @@ import { splitTelegramMessage } from './lib/telegram-messages.mjs'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 const ALLOWED = String(process.env.TELEGRAM_ALLOWED_CHAT_ID ?? '')
-const PORT = process.env.JARVIS_BRIDGE_PORT ?? '8795'
+const PORT = process.env.JARVIS_BRIDGE_PORT ?? '8787'
 if (!TOKEN) { console.error('TELEGRAM_BOT_TOKEN not set'); process.exit(1) }
 const API = `https://api.telegram.org/bot${TOKEN}`
 const FILE = `https://api.telegram.org/file/bot${TOKEN}`
