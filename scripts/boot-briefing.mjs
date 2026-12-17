@@ -15,6 +15,7 @@ function tgPush(text) {
     return fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: Number(chat), text: text.slice(0, 4000) }),
+      signal: AbortSignal.timeout(5000),
     }).then(() => {}).catch(() => {})
   } catch { return Promise.resolve() }
 }
@@ -29,7 +30,7 @@ const PROMPT =
 
 const notify = (title, body, urgency = 'normal') =>
   new Promise((res) =>
-    execFile('notify-send', ['-a', 'JARVIS', '-u', urgency, title, body], () => res()),
+    execFile('notify-send', ['-a', 'JARVIS', '-u', urgency, '--', title, body], () => res()),
   )
 
 function run() {
