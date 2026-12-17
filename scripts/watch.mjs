@@ -15,6 +15,7 @@ function tgPush(text) {
     return fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: Number(chat), text: text.slice(0, 4000) }),
+      signal: AbortSignal.timeout(5000),
     }).then(() => {}).catch(() => {})
   } catch { return Promise.resolve() }
 }
@@ -29,7 +30,7 @@ const PROMPT =
   'line per item, no preamble.'
 
 const notify = (title, body, urgency) =>
-  new Promise((res) => execFile('notify-send', ['-a', 'JARVIS', '-u', urgency, title, body], () => res()))
+  new Promise((res) => execFile('notify-send', ['-a', 'JARVIS', '-u', urgency, '--', title, body], () => res()))
 
 const ws = new WebSocket(`ws://localhost:${PORT}`, { headers: { Origin: 'http://localhost:5173' } })
 let asked = false, done = false, t = ''
@@ -37,7 +38,10 @@ const finish = async () => {
   if (done) return; done = true
   const body = (t || '').trim()
   // Only alert when there's a real item — not on NONE / empty.
-  if (body && !/^none[.!]?$/i.test(body)) await notify('JARVIS — Alert', body, 'critical'); await tgPush('🚨 Alert\n'+body)
+  if (body && !/^none[.!]?$/i.test(body)) {
+    await notify('JARVIS — Alert', body, 'critical')
+    await tgPush('🚨 Alert\n' + body)
+  }
   try { ws.close() } catch {}
   process.exit(0)
 }
