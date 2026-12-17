@@ -13,6 +13,7 @@
  *   JARVIS_BRIDGE_PORT        (default 8795)
  */
 import WebSocket from 'ws'
+import { splitTelegramMessage } from './lib/telegram-messages.mjs'
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
 const ALLOWED = String(process.env.TELEGRAM_ALLOWED_CHAT_ID ?? '')
@@ -26,10 +27,21 @@ const tg = async (method, body) => {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
   })
-  return r.json().catch(() => ({}))
+  const payload = await r.json().catch(() => null)
+  if (!r.ok || payload?.ok !== true) {
+    const error = new Error(payload?.description || `Telegram ${method} failed (HTTP ${r.status})`)
+    error.retryAfter = Number(payload?.parameters?.retry_after) || undefined
+    throw error
+  }
+  return payload
 }
-const send = (chat, text) => tg('sendMessage', { chat_id: chat, text: text.slice(0, 4000) })
+const send = async (chat, text) => {
+  for (const chunk of splitTelegramMessage(text)) {
+    await tg('sendMessage', { chat_id: chat, text: chunk })
+  }
+}
 const typing = (chat) => tg('sendChatAction', { chat_id: chat, action: 'typing' })
 
 /** One JARVIS turn over a fresh WS. Returns the answer text. */
@@ -82,14 +94,33 @@ async function handle(msg) {
 async function main() {
   console.log('[jarvis-tg] bridge up' + (ALLOWED ? '' : ' (no allowed chat id yet — message the bot to learn it)'))
   let offset = 0
+  let consecutiveFailures = 0
   for (;;) {
     try {
-      const r = await fetch(`${API}/getUpdates?timeout=30&offset=${offset}`).then((x) => x.json())
-      for (const u of r.result ?? []) {
-        offset = u.update_id + 1
+      const response = await fetch(`${API}/getUpdates?timeout=30&offset=${offset}`, {
+        signal: AbortSignal.timeout(35000),
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || payload?.ok !== true || !Array.isArray(payload.result)) {
+        const error = new Error(payload?.description || `Telegram polling failed (HTTP ${response.status})`)
+        error.retryAfter = Number(payload?.parameters?.retry_after) || undefined
+        throw error
+      }
+
+      consecutiveFailures = 0
+      for (const u of payload.result) {
+        offset = Math.max(offset, u.update_id + 1)
         if (u.message) handle(u.message).catch((e) => console.error('[jarvis-tg]', e?.message))
       }
-    } catch (e) { console.error('[jarvis-tg] poll error', e?.message); await new Promise((r) => setTimeout(r, 5000)) }
+    } catch (e) {
+      consecutiveFailures = Math.min(consecutiveFailures + 1, 6)
+      const retryAfter = Number(e?.retryAfter)
+      const delay = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter, 60) * 1000
+        : Math.min(60000, 5000 * (2 ** (consecutiveFailures - 1)))
+      console.error('[jarvis-tg] poll error', e?.message, `— retrying in ${Math.ceil(delay / 1000)}s`)
+      await new Promise((r) => setTimeout(r, delay))
+    }
   }
 }
 main()
