@@ -9,6 +9,7 @@ JARVIS_URL="${JARVIS_URL:-http://REPLACE_LAPTOP_IP:8799/phone}"
 TOKEN="${PHONE_INGEST_TOKEN:-REPLACE_TOKEN}"
 INTERVAL="${INTERVAL:-120}"
 STATE_FILE="${NOTIFICATION_STATE_FILE:-$HOME/.jarvis-notification-state.json}"
+umask 077
 
 # Keep only hashes for already delivered notifications. Text is retained only
 # in the pending queue until the ingest endpoint accepts the snapshot.
