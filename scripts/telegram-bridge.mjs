@@ -81,7 +81,13 @@ async function transcribe(fileId) {
 async function handle(msg) {
   const chat = String(msg.chat?.id ?? '')
   if (!ALLOWED) { await send(chat, `Your chat id is ${chat}. Set TELEGRAM_ALLOWED_CHAT_ID to it and restart.`); return }
-  if (chat !== ALLOWED) { await send(chat, 'Not authorised.'); return }
+  // A chat ID alone is not sufficient in groups: every group member could
+  // otherwise issue commands to the local machine. Bind this bridge to the
+  // configured account in a private one-to-one chat only.
+  if (msg.chat?.type !== 'private' || String(msg.from?.id ?? '') !== ALLOWED || chat !== ALLOWED) {
+    await send(chat, 'Not authorised. Use the configured private chat.')
+    return
+  }
   let text = msg.text
   if (!text && msg.voice) { await typing(chat); text = await transcribe(msg.voice.file_id); }
   if (!text) { await send(chat, 'Send text or a voice note.'); return }
@@ -110,7 +116,15 @@ async function main() {
       consecutiveFailures = 0
       for (const u of payload.result) {
         offset = Math.max(offset, u.update_id + 1)
-        if (u.message) handle(u.message).catch((e) => console.error('[jarvis-tg]', e?.message))
+        // Process updates sequentially: concurrent turns can interleave answers
+        // and issue overlapping commands to the same local JARVIS bridge.
+        if (u.message) {
+          try {
+            await handle(u.message)
+          } catch (e) {
+            console.error('[jarvis-tg] message handler failed', e?.message)
+          }
+        }
       }
     } catch (e) {
       consecutiveFailures = Math.min(consecutiveFailures + 1, 6)
