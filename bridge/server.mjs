@@ -1075,6 +1075,20 @@ const server = http.createServer((req, res) => {
   })
 })
 
+// A port someone else holds is the commonest reason the bridge won't start, and
+// Node's default is an unhandled 'error' event and a stack trace. Say it plainly
+// and exit non-zero, so a launcher knows the brain never came up.
+// Attached BEFORE WebSocketServer because `ws` re-emits `server` errors on
+// `wss`, which otherwise throws an unhandled 'error' event before this runs.
+server.on('error', (err) => {
+  console.error(
+    err.code === 'EADDRINUSE'
+      ? `[jarvis] port ${PORT} on ${HOST} is already in use — stop whatever holds it or set JARVIS_BRIDGE_PORT`
+      : `[jarvis] bridge could not listen on ${HOST}:${PORT}: ${err.message}`,
+  )
+  process.exit(1)
+})
+
 const wss = new WebSocketServer({
   server,
   // The handshake is the only place a page can be turned away, so it happens
@@ -1101,16 +1115,8 @@ const wss = new WebSocketServer({
     done(true)
   },
 })
-// A port someone else holds is the commonest reason the bridge won't start, and
-// Node's default is an unhandled 'error' event and a stack trace. Say it plainly
-// and exit non-zero, so a launcher knows the brain never came up.
-server.on('error', (err) => {
-  console.error(
-    err.code === 'EADDRINUSE'
-      ? `[jarvis] port ${PORT} on ${HOST} is already in use — stop whatever holds it or set JARVIS_BRIDGE_PORT`
-      : `[jarvis] bridge could not listen on ${HOST}:${PORT}: ${err.message}`,
-  )
-  process.exit(1)
+wss.on('error', (err) => {
+  console.error(`[jarvis] websocket server error: ${err?.message ?? err}`)
 })
 await new Promise((resolve) => server.listen(PORT, HOST, resolve))
 
