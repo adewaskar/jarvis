@@ -27,6 +27,7 @@ import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
+import { createPendingRequests } from './pending.mjs'
 import { renderPage } from './page.mjs'
 import {
   builtinTools,
@@ -1230,22 +1231,8 @@ wss.on('connection', (socket) => {
    * that has been closed mid-question would otherwise hang the turn until the
    * two-minute idle timer noticed.
    */
-  const waiting = new Map()
-  let asks = 0
-
-  const ask = (kind, args, timeoutMs = 20_000) =>
-    new Promise((resolve, reject) => {
-      if (socket.readyState !== socket.OPEN) {
-        return reject(new Error('the interface is not connected'))
-      }
-      const id = `q${++asks}`
-      const timer = setTimeout(() => {
-        waiting.delete(id)
-        reject(new Error('the interface did not answer in time'))
-      }, timeoutMs)
-      waiting.set(id, { resolve, timer })
-      send({ type: kind, id, ...args })
-    })
+  const pending = createPendingRequests(send, () => socket.readyState === socket.OPEN)
+  const ask = pending.ask
 
   /**
    * Announcing a tool on the HUD, once, and only if it actually runs.
@@ -1617,12 +1604,7 @@ wss.on('connection', (socket) => {
     }
 
     if (msg.type === 'reply' && typeof msg.id === 'string') {
-      const slot = waiting.get(msg.id)
-      if (slot) {
-        waiting.delete(msg.id)
-        clearTimeout(slot.timer)
-        slot.resolve(msg)
-      }
+      pending.resolve(msg.id, msg)
     }
 
     if (msg.type === 'interrupt') {
@@ -1646,6 +1628,27 @@ wss.on('connection', (socket) => {
     console.log('[jarvis] client disconnected')
     closed = true
     deliver?.(null)
+    pending.abortAll('the interface disconnected')
     session.close?.()
   })
 })
+
+let shuttingDown = false
+function shutdownBridge() {
+  if (shuttingDown) return
+  shuttingDown = true
+  for (const client of wss.clients) {
+    try {
+      client.close()
+    } catch {
+      /* already closed */
+    }
+  }
+  wss.close()
+  server.close(() => process.exit(0))
+  const force = setTimeout(() => process.exit(0), 1500)
+  force.unref()
+}
+
+process.on('SIGINT', shutdownBridge)
+process.on('SIGTERM', shutdownBridge)
