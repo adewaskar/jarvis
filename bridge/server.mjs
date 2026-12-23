@@ -769,7 +769,13 @@ const handleRequest = async (req, res) => {
   // disk as absolute paths, and a page served over http can't read file:// —
   // so the bridge, which can, hands them over.
   if (req.method === 'GET' && req.url?.startsWith('/file?')) {
-    const asked = new URL(req.url, 'http://x').searchParams.get('path') ?? ''
+    const rawAsked = new URL(req.url, 'http://x').searchParams.get('path') ?? ''
+    // A `file:///C:/...` URL with `file://` stripped leaves `/C:/...`, which
+    // Node's realpath on Windows treats as relative to the current drive root.
+    const asked =
+      process.platform === 'win32' && /^\/[a-zA-Z]:[\\/]/.test(rawAsked)
+        ? rawAsked.slice(1)
+        : rawAsked
     // Resolve symlinks BEFORE judging anything. A name ending in .png can be a
     // link pointing at /etc/hosts, and checking the suffix the caller supplied
     // would wave that straight through — which is exactly how this endpoint
