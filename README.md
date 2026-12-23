@@ -337,10 +337,21 @@ not forward it.
 
 ## Tests
 
-`npm test` runs the bridge's tests with Node's built-in runner. They cover the
-network binding, the tool policy, the MCP server allowlist and the WSL browser
-relay, which runs only under WSL. The network and allowlist tests start the
-bridge on a random loopback port, and none of the tests opens an agent session.
+`npm test` runs the test suite with Node's built-in runner. It covers the
+bridge's network binding, tool policy, MCP allowlist, Windows path routing,
+bridge disconnect/reconnect handling, voice echo/barge-in guards, TTS resource
+cleanup, the CLI harness, and the WSL browser relay (which runs only under WSL).
+The network and allowlist tests start the bridge on a random loopback port, and
+none of the unit tests opens a live Claude session.
+
+To exercise a live bridge from PowerShell without a microphone, run:
+
+```powershell
+node scripts/ask.mjs "What is the capital of Ireland?"
+```
+
+Pass `--followup "..."` for a second turn on the same socket or
+`--interrupt-after 1500` to test barge-in.
 
 ---
 
