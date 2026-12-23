@@ -651,6 +651,13 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
   /** Same assembly rules as the premium path — a pause is not a full stop. */
   const assemble = makeAssembler({
     emit: (text) => {
+      // If he stood down while a fragment was waiting out its hold window,
+      // discard it rather than firing an utterance into a closed conversation.
+      const m = h.mode()
+      if (m === 'wake' || m === 'deaf') {
+        diag.holding = ''
+        return
+      }
       diag.dropped = ''
       diag.accepted++
       diag.holding = ''
@@ -718,6 +725,7 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     const mode = h.mode()
     diag.mode = mode
     if (mode === 'deaf') {
+      if (assemble.held()) assemble.cancel()
       interim = ''
       return
     }
@@ -736,6 +744,9 @@ function startBrowserVoice(h: VoiceHandlers): Voice {
     }
 
     if (mode === 'wake') {
+      // Standing down discards any held fragment from the previous turn so a
+      // quick re-wake does not prepend stale words onto the next command.
+      if (assemble.held()) assemble.cancel()
       settled += fresh
       if (WAKE.test(heard) && Date.now() - lastWake > WAKE_DEBOUNCE) {
         lastWake = Date.now()
