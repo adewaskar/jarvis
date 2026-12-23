@@ -254,6 +254,10 @@ function Card({
   const [pos, setPos] = useState({ x: 0, y: 0 })
   const shell = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  /** Tear down any active window drag/resize listeners if the blade unmounts mid-grab. */
+  const stopGrab = useRef<(() => void) | null>(null)
+
+  useEffect(() => () => stopGrab.current?.(), [])
 
   /**
    * Scroll whatever this blade is showing.
@@ -326,11 +330,14 @@ function Card({
       dy = ev.clientY - baseY
       onMove(dx, dy)
     }
+    stopGrab.current?.()
     const done = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', done)
       window.removeEventListener('pointercancel', done)
+      if (stopGrab.current === done) stopGrab.current = null
     }
+    stopGrab.current = done
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', done)
     window.addEventListener('pointercancel', done)
