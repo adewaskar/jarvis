@@ -373,6 +373,8 @@ export function createSpeaker(): Speaker {
 
   let currentAudio: HTMLAudioElement | null = null
   let nativeInFlight = false
+  let finishNative: (() => void) | null = null
+  let finishAudio: (() => void) | null = null
   let drained: Array<() => void> = []
 
   const settleDrained = () => {
@@ -539,6 +541,7 @@ export function createSpeaker(): Speaker {
         if (done) return
         done = true
         nativeInFlight = false
+        if (finishNative === finish) finishNative = null
         if (watchdog) clearTimeout(watchdog)
         if (keepalive) clearInterval(keepalive)
         cancelAnimationFrame(raf)
@@ -548,6 +551,7 @@ export function createSpeaker(): Speaker {
         // The whole point of the boolean: `true` only if sound actually began.
         resolve(started)
       }
+      finishNative = finish
 
       u.onstart = () => {
         started = true
@@ -623,13 +627,18 @@ export function createSpeaker(): Speaker {
       diag.voice = diag.engine === 'kokoro' ? KOKORO_VOICE : 'ElevenLabs'
 
       let read: (() => number) | null = null
+      let sourceNode: MediaElementAudioSourceNode | null = null
+      let analyserNode: AnalyserNode | null = null
       const ctx = outputContext()
       if (ctx) {
         try {
           const analyser = ctx.createAnalyser()
           analyser.fftSize = 256
-          ctx.createMediaElementSource(audio).connect(analyser)
+          const source = ctx.createMediaElementSource(audio)
+          source.connect(analyser)
           analyser.connect(ctx.destination)
+          sourceNode = source
+          analyserNode = analyser
           const bins = new Uint8Array(analyser.frequencyBinCount)
           read = () => {
             analyser.getByteFrequencyData(bins as Uint8Array<ArrayBuffer>)
@@ -653,12 +662,22 @@ export function createSpeaker(): Speaker {
       const finish = () => {
         if (done) return
         done = true
+        if (finishAudio === finish) finishAudio = null
         cancelAnimationFrame(raf)
         outLevel = 0.12
+        try {
+          sourceNode?.disconnect()
+          analyserNode?.disconnect()
+        } catch {
+          /* already disconnected */
+        }
+        sourceNode = null
+        analyserNode = null
         URL.revokeObjectURL(url)
         if (currentAudio === audio) currentAudio = null
         resolve()
       }
+      finishAudio = finish
       // Sound is genuinely coming out. This is the cloud/neural counterpart of
       // SpeechSynthesisUtterance.onstart, and it is what makes the diagnostics
       // verdict — and the T self-test — tell the truth on the premium path.
@@ -753,10 +772,16 @@ export function createSpeaker(): Speaker {
         // Always pair the cancel with a resume — see the note in speakNative.
         // Leaving the engine cancelled is what silences every later sentence.
         speechSynthesis.resume()
+        // Explicitly finish in case the browser swallows onerror/onend after
+        // cancel(), which would otherwise leave keepalive and rAF running.
+        finishNative?.()
       }
       if (currentAudio) {
         currentAudio.pause()
         currentAudio = null
+        // Audio paused before playback starts never emits onpause; finish now
+        // so the Web Audio nodes, rAF, and object URL are always released.
+        finishAudio?.()
       }
       outLevel = 0
       settleDrained()
