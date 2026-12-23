@@ -83,6 +83,7 @@ export default function App() {
    */
   const turn = useRef(0)
   const booting = useRef(false)
+  const unmounted = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const voicePoll = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -492,7 +493,9 @@ export default function App() {
     // interface takes over. Kept a touch under the boot cue so the music is
     // still rising as the reactor lands.
     await new Promise((r) => setTimeout(r, 9200)) // boot sequence
+    if (unmounted.current) return
     await warming
+    if (unmounted.current) return
     store.getState().setConnected(connectedLabels())
 
     // The analyser is what makes the reactor pulse with your voice. It needs a
@@ -507,6 +510,7 @@ export default function App() {
           'voice. Speech recognition is unaffected.',
       )
     }
+    if (unmounted.current) return
 
     // Ask the bridge which speech engines exist before the loop starts, so the
     // first turn already uses ElevenLabs when a key is present and the browser
@@ -514,10 +518,11 @@ export default function App() {
     // after this resolves, or it always reports the browser fallback voice
     // even when ElevenLabs is the one actually about to speak.
     await probeCapabilities()
+    if (unmounted.current) return
     store.getState().setVoice(currentVoiceName())
 
     // One voice loop, started once, running until the page closes.
-    voice.current = await startVoice({
+    const startedVoice = await startVoice({
       mode,
       onWake,
       onSpeechStart,
@@ -525,6 +530,11 @@ export default function App() {
       onUtterance,
       onError: onVoiceError,
     })
+    if (unmounted.current) {
+      startedVoice.stop()
+      return
+    }
+    voice.current = startedVoice
 
     store.getState().setPhase('dormant')
   }
@@ -685,12 +695,14 @@ export default function App() {
     window.addEventListener('keydown', onKey)
 
     return () => {
+      unmounted.current = true
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKey)
       clearIdle()
       if (voicePoll.current) clearInterval(voicePoll.current)
       voice.current?.stop()
       speaker.current?.cancel()
+      music.stopAll()
       // The camera must not outlive the page that turned it on.
       hands.disableHands()
     }
