@@ -1,6 +1,6 @@
 import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
-import { BRIDGE_WS_URL } from '../config'
+import { BRIDGE_WS_URL, USER_NAME } from '../config'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -118,6 +118,15 @@ export function isConnected(): boolean {
   return socket?.readyState === WebSocket.OPEN
 }
 
+/** Close the socket intentionally without scheduling a reconnect. */
+export function disconnect(): void {
+  clearTimeout(reconnectTimer)
+  reconnectTimer = 0
+  const ws = socket
+  socket = null
+  ws?.close()
+}
+
 // ---------------------------------------------------------------------------
 // Connection
 // ---------------------------------------------------------------------------
@@ -144,12 +153,18 @@ let attempt = 0
 let reconnectTimer = 0
 
 function scheduleReconnect() {
+  if (socket?.readyState === WebSocket.OPEN) return
   if (attempt >= RECONNECT_DELAYS.length) return
   const delay = RECONNECT_DELAYS[attempt]
   attempt += 1
   clearTimeout(reconnectTimer)
   reconnectTimer = window.setTimeout(() => {
-    void connect().catch(() => {})
+    void connect().catch(() => {
+      // A failed dial closes before `socket = ws`, so `ws.onclose` does not
+      // trigger the next backoff step on its own. Continue the schedule here
+      // until RECONNECT_DELAYS is exhausted.
+      scheduleReconnect()
+    })
   }, delay)
 }
 
@@ -244,6 +259,8 @@ function connect(): Promise<WebSocket> {
     ws.onopen = () => {
       socket = ws
       attempt = 0
+      clearTimeout(reconnectTimer)
+      reconnectTimer = 0
       dispatch(ws)
       settle(null)
       onConnection?.(everConnected ? 'reconnected' : 'open')
@@ -398,7 +415,7 @@ export async function ask(
     const arm = () => {
       clearTimeout(timer)
       timer = window.setTimeout(() => {
-        fail(new Error('The bridge went quiet — that turn was lost, sir.'))
+        fail(new Error(`The bridge went quiet — that turn was lost, ${USER_NAME}.`))
       }, IDLE_TIMEOUT_MS)
     }
 

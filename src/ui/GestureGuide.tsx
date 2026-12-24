@@ -39,6 +39,7 @@ export function GestureGuide({ live }: { live: boolean }) {
       return
     }
     show_(true)
+    let dismiss = 0
 
     // Polled rather than subscribed: the tracker publishes a plain mutable
     // object on purpose, so that the loop's timing is not at the mercy of
@@ -47,10 +48,16 @@ export function GestureGuide({ live }: { live: boolean }) {
       if (used.current) return
       if (diag.gesture.includes('pinch')) {
         used.current = true
-        window.setTimeout(() => show_(false), DISMISS_MS)
+        window.clearInterval(poll.current)
+        poll.current = 0
+        dismiss = window.setTimeout(() => show_(false), DISMISS_MS)
       }
     }, 250)
-    return () => window.clearInterval(poll.current)
+    return () => {
+      window.clearInterval(poll.current)
+      poll.current = 0
+      window.clearTimeout(dismiss)
+    }
   }, [live])
 
   return (

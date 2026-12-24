@@ -31,14 +31,17 @@ export function Suggestions() {
   const turns = useStore((s) => s.turns)
   const [i, setI] = useState(0)
 
-  useEffect(() => {
-    const id = setInterval(() => setI((n) => (n + 1) % EXAMPLES.length), ROTATE_MS)
-    return () => clearInterval(id)
-  }, [])
-
   // Only while genuinely idle, and only until the first exchange — once the
   // user knows how it works, the prompt is just clutter.
-  if (phase !== 'dormant' || turns.length > 0) return null
+  const visible = phase === 'dormant' && turns.length === 0
+
+  useEffect(() => {
+    if (!visible) return
+    const id = setInterval(() => setI((n) => (n + 1) % EXAMPLES.length), ROTATE_MS)
+    return () => clearInterval(id)
+  }, [visible])
+
+  if (!visible) return null
 
   return (
     <div className="suggest">
