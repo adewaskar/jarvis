@@ -33,6 +33,7 @@ import {
   decideTool as decidePolicy,
   fetchTargetProblem,
   fileRoots,
+  SECRET_READ_RULES,
 } from './policy.mjs'
 
 const PORT = Number(process.env.JARVIS_BRIDGE_PORT ?? 8787)
@@ -1333,6 +1334,8 @@ wss.on('connection', (socket) => {
       // but absent from the model's context. See builtinTools in policy.mjs.
       tools: builtinTools(ALLOW_WRITES),
       hooks: { PreToolUse: [{ hooks: [enforcePolicy] }] },
+      // Keeps credential files out of Grep and Glob results. See policy.mjs.
+      disallowedTools: SECRET_READ_RULES,
       // No filesystem settings at all. Left to its default the SDK loads
       // ~/.claude/settings.json and settings.local.json exactly as the CLI
       // does — which on a working machine means a bypassPermissions default
