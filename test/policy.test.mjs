@@ -53,12 +53,12 @@ test('an absolute Glob pattern is confined like a path', () => {
   assert.equal(allowed('Glob', { pattern: `${tmpdir()}*/*` }), false)
 })
 
-test('an absolute Glob pattern cannot leave through a symlinked folder', () => {
+test('an absolute Glob pattern cannot leave through a symlinked folder', (t) => {
   const link = join(workspace, 'linked-folder')
   try {
     symlinkSync('/etc', link)
-  } catch {
-    return // no symlinks on this filesystem
+  } catch (err) {
+    return t.skip(`cannot create a symlink: ${err.code}`)
   }
   assert.equal(allowed('Glob', { pattern: join(link, '*') }), false)
 })
