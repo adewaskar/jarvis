@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinTools, checkToolUse, decideTool, fetchTargetProblem, fileRoots } from '../bridge/policy.mjs'
+import { builtinTools, checkToolUse, decideTool, fetchTargetProblem, fileRoots, SECRET_READ_RULES } from '../bridge/policy.mjs'
 
 const workspace = mkdtempSync(join(tmpdir(), 'jarvis-ws-'))
 const roots = fileRoots({ workspace })
@@ -40,6 +40,27 @@ test('file tools are confined to the workspace and temp roots', () => {
   assert.equal(allowed('Read', { file_path: join(workspace, '..', '..', 'etc', 'passwd') }), false)
   assert.equal(allowed('Grep', { pattern: 'x', path: '/home' }), false)
   assert.equal(allowed('Glob', { pattern: '**/*' }), true) // no path = cwd
+})
+
+test('an absolute Glob pattern is confined like a path', () => {
+  assert.equal(allowed('Glob', { pattern: join(workspace, '**', '*.png') }), true)
+  assert.equal(allowed('Glob', { pattern: join(tmpdir(), '*.png') }), true)
+  assert.equal(allowed('Glob', { pattern: join(homedir(), '**', '*') }), false)
+  assert.equal(allowed('Glob', { pattern: '/etc/**' }), false)
+  assert.equal(allowed('Glob', { pattern: '/etc/**', path: workspace }), false)
+  assert.equal(allowed('Glob', { pattern: `${workspace}/../../etc/*` }), false)
+  // A wildcard partway through a name also matches that folder's siblings.
+  assert.equal(allowed('Glob', { pattern: `${tmpdir()}*/*` }), false)
+})
+
+test('an absolute Glob pattern cannot leave through a symlinked folder', () => {
+  const link = join(workspace, 'linked-folder')
+  try {
+    symlinkSync('/etc', link)
+  } catch {
+    return // no symlinks on this filesystem
+  }
+  assert.equal(allowed('Glob', { pattern: join(link, '*') }), false)
 })
 
 test('a symlink inside the workspace cannot point the read elsewhere', () => {
@@ -84,6 +105,31 @@ test('credentials stay refused even when the roots include home', () => {
   assert.equal(ok(join(homedir(), 'project', '.env')), false)
   assert.equal(ok(join(homedir(), 'project', '.env.local')), false)
   assert.equal(ok(join(homedir(), 'certs', 'server.pem')), false)
+})
+
+test('every credential file Read refuses is also hidden from Grep and Glob', () => {
+  // `Read(*.pem)` -> /^.*\.pem$/
+  const rules = SECRET_READ_RULES.map((rule) => {
+    const glob = /^Read\((.+)\)$/.exec(rule)[1]
+    return new RegExp(`^${glob.replaceAll('.', '\\.').replaceAll('*', '.*')}$`)
+  })
+  const hidden = (name) => rules.some((rule) => rule.test(name))
+  for (const name of [
+    '.env', '.env.local', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.claude.json',
+    'id_rsa', 'id_ed25519', 'server.pem', 'tls.key', 'cert.p12', 'cert.pfx', 'vault.kdbx',
+    '.ENV', '.Env.Local', 'ID_RSA', 'SERVER.PEM', // case-insensitive volumes, as above
+  ]) {
+    assert.equal(allowed('Read', { file_path: name }), false, `Read should refuse ${name}`)
+    assert.ok(hidden(name), `${name} should be hidden from searches`)
+  }
+  for (const path of ['~/.ssh/config', '~/.aws/credentials', '~/.config/gh/hosts.yml']) {
+    assert.ok(hidden(path), `${path} should be hidden from searches`)
+  }
+  // Spelled plainly: a search started in ~/.config misses a rule written `.[cC]...`.
+  assert.ok(SECRET_READ_RULES.includes('Read(~/.config/gh/**)'))
+  for (const name of ['note.txt', 'shot.png', 'id_card.png', 'environment.md']) {
+    assert.ok(!hidden(name), `${name} should stay searchable`)
+  }
 })
 
 test('writes are confined too, when writes are on', () => {

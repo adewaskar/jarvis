@@ -209,6 +209,31 @@ const PATH_FIELDS = {
 const SECRET_DIRS = ['.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.claude', '.config/gh', '.config/gcloud']
 const SECRET_FILES = /^(\.env(\..*)?|\.netrc|\.git-credentials|\.npmrc|\.pypirc|\.claude\.json|id_[a-z0-9]+|.*\.(pem|key|p12|pfx|kdbx))$/i
 
+// The same places, hidden from Grep and Glob.
+//
+// pathProblem judges the folder a search starts in, but a search also reads
+// everything below it: Grep over the temp directory returned the contents of an
+// .env that Read refuses. The CLI leaves files matching a Read deny rule out of
+// both tools' results, so the bridge passes these as disallowedTools.
+//
+// The forms matter; each was measured on @anthropic-ai/claude-agent-sdk 0.3.220.
+// - A bare name matches in every folder. `Read(//**/.env)` looks stricter and
+//   does nothing in a search.
+// - Searches match case-sensitively, so file names spell each letter both ways:
+//   `.[eE][nN][vV]`. Folders can't: a search started in ~/.config would then
+//   miss the rule for ~/.config/gh.
+// - SSH keys go by their default names, because a glob for the `id_` rule above
+//   would hide id_card.png too.
+const eitherCase = (glob) => glob.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)
+export const SECRET_READ_RULES = [
+  ...[
+    '.env', '.env.*', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.claude.json',
+    'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ecdsa_sk', 'id_ed25519', 'id_ed25519_sk',
+    '*.pem', '*.key', '*.p12', '*.pfx', '*.kdbx',
+  ].map(eitherCase),
+  ...SECRET_DIRS.map((dir) => `~/${dir}/**`),
+].map((glob) => `Read(${glob})`)
+
 /**
  * realpath of the deepest part of `p` that exists, with the rest re-attached.
  *
@@ -303,6 +328,13 @@ export function checkToolUse(name, input, { allowWrites = false, cwd, roots }) {
   }
   for (const field of PATH_FIELDS[name] ?? []) {
     const problem = pathProblem(input?.[field], { cwd, roots })
+    if (problem) return { allow: false, reason: `Blocked: ${problem}.` }
+  }
+  // An absolute Glob pattern brings its own starting folder and ignores `path`,
+  // so judge that folder too. It is the one above the first wildcard: `/home/a*`
+  // searches /home. The 'x' stands in for whatever the wildcard matches.
+  if (name === 'Glob' && isAbsolute(String(input?.pattern ?? ''))) {
+    const problem = pathProblem(dirname(input.pattern.split(/[*?[{]/)[0] + 'x'), { cwd, roots })
     if (problem) return { allow: false, reason: `Blocked: ${problem}.` }
   }
   if (name === 'WebFetch') {
